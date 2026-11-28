@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="generator" content="Crystal Docs 1.9.2">
-<meta name="crystal_docs.project_version" content="0.5.3">
+<meta name="generator" content="Crystal Docs 1.21.0">
+<meta name="crystal_docs.project_version" content="0.6.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="../../js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>OpenTelemetry::InstrumentationDocumentation::CrystalHttpClient - opentelemetry-instrumentation 0.5.3</title>
+  <title>OpenTelemetry::InstrumentationDocumentation::CrystalHttpClient - opentelemetry-instrumentation 0.6.0</title>
   <script type="text/javascript">
     CrystalDocs.base_path = "../../";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.5.3
+        0.6.0
       </span>
     </div>
   </div>
@@ -56,6 +56,11 @@
 
   <div class="types-list">
     <ul>
+  
+  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
+      <a href="../../Fiber.html">Fiber</a>
+      
+    </li>
   
   <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
       <a href="../../Log.html">Log</a>
@@ -166,7 +171,9 @@
 <div class="main-content">
 <h1 class="type-name">
 
-  <span class="kind">struct</span> OpenTelemetry::<wbr>InstrumentationDocumentation::<wbr>CrystalHttpClient
+  <span class="kind">
+    struct
+  </span> OpenTelemetry::<wbr>InstrumentationDocumentation::<wbr>CrystalHttpClient
 
 </h1>
 
@@ -202,10 +209,7 @@
     <use href="#octicon-link"/>
   </svg>
 </a>Reference: <a href="https://crystal-lang.org/api/1.4.1/HTTP/Client.html">https://crystal-lang.org/api/1.4.1/HTTP/Client.html</a></h3>
-<p>The HTTP::Client auto-instrumentation redefactirs the <code>HTTP::Client#io</code> method from a large method to a very small one,
-and moves most of the work into two new methods, <code><a href="../../HTTP/Client.html#do_connect-instance-method">HTTP::Client#do_connect</a></code> and <code><a href="../../HTTP/Client.html#do_connect_ssl%28io%29-instance-method">HTTP::Client#do_connect_ssl</a></code>, which can
-then be instrumented, and can receive some additional code to capture some information which is normally discarded, but
-which the semantic conventions for HTTP spans calls for. It then uses a <code>#def_around_exec</code> block to complete the instrumentation.</p>
+<p>Traces HTTP requests, new connections, and TLS negotiation.</p>
 <h2><a id="configuration" class="anchor" href="#configuration">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
@@ -231,21 +235,12 @@ which the semantic conventions for HTTP spans calls for. It then uses a <code>#d
   </svg>
 </a>Methods Affected</h2>
 <ul>
-<li>
-<p><code>HTTP::Client.io</code></p>
-<p>Refactored from a large method to a small method that calls <code>#do_connect</code>.</p>
-</li>
-<li>
-<p><code><a href="../../HTTP/Client.html#do_connect-instance-method">HTTP::Client#do_connect</a></code></p>
-<p>Capture some information about the connection that is thrown away in the original method,
-and the utilize it in the instrumentation wrapper that follows.</p>
-</li>
-<li>
-<p><code><a href="../../HTTP/Client.html#do_connect_ssl%28io%29-instance-method">HTTP::Client#do_connect_ssl</a></code></p>
-<p>Capture some information about the connection that is thrown away in the original method,
-and the utilize it in the instrumentation wrapper that follows.</p>
-</li>
+<li><code>HTTP::Client#around_exec</code></li>
+<li><code>HTTP::Client#io</code></li>
+<li><code>OpenSSL::SSL::Socket::Client#initialize</code> during HTTP client connections</li>
 </ul>
+
+
 
 
 
@@ -279,6 +274,7 @@ and the utilize it in the instrumentation wrapper that follows.</p>
 
 
 
+  
   <h2>
     <a id="constructors" class="anchor" href="#constructors">
   <svg class="octicon-link" aria-hidden="true">
@@ -297,9 +293,11 @@ and the utilize it in the instrumentation wrapper that follows.</p>
   </ul>
 
 
+  
 
+  
 
-
+  
   <h2>
     <a id="instance-method-summary" class="anchor" href="#instance-method-summary">
   <svg class="octicon-link" aria-hidden="true">
@@ -319,43 +317,50 @@ and the utilize it in the instrumentation wrapper that follows.</p>
 
 
 
+  <div class="methods-inherited">
+    
+      
 
 
-<div class="methods-inherited">
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+  </div>
+
   
-    
-
-
-    
-
-
-    
-
-
-  
-    
-
-
-    
-
-
-    
-
-
-  
-    
-
-
-    
-
-
-    
-
-
-  
-</div>
-
-
   <h2>
     <a id="constructor-detail" class="anchor" href="#constructor-detail">
   <svg class="octicon-link" aria-hidden="true">
@@ -381,9 +386,11 @@ and the utilize it in the instrumentation wrapper that follows.</p>
   
 
 
+  
 
+  
 
-
+  
   <h2>
     <a id="instance-method-detail" class="anchor" href="#instance-method-detail">
   <svg class="octicon-link" aria-hidden="true">
@@ -407,7 +414,6 @@ and the utilize it in the instrumentation wrapper that follows.</p>
       </div>
     </div>
   
-
 
 
 

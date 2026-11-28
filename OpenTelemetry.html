@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="generator" content="Crystal Docs 1.9.2">
-<meta name="crystal_docs.project_version" content="0.5.3">
+<meta name="generator" content="Crystal Docs 1.21.0">
+<meta name="crystal_docs.project_version" content="0.6.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>OpenTelemetry - opentelemetry-instrumentation 0.5.3</title>
+  <title>OpenTelemetry - opentelemetry-instrumentation 0.6.0</title>
   <script type="text/javascript">
     CrystalDocs.base_path = "";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.5.3
+        0.6.0
       </span>
     </div>
   </div>
@@ -56,6 +56,11 @@
 
   <div class="types-list">
     <ul>
+  
+  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
+      <a href="Fiber.html">Fiber</a>
+      
+    </li>
   
   <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
       <a href="Log.html">Log</a>
@@ -166,7 +171,9 @@
 <div class="main-content">
 <h1 class="type-name">
 
-  <span class="kind">module</span> OpenTelemetry
+  <span class="kind">
+    module
+  </span> OpenTelemetry
 
 </h1>
 
@@ -236,7 +243,10 @@ trace.in_span(&quot;request&quot;) do |span|
       child_span.add_event(&quot;querying database&quot;)
     end
   end
-end</code></pre>
+end
+</code></pre>
+
+
 
 
 
@@ -431,7 +441,7 @@ end</code></pre>
     <br/>
   
     
-      lib/opentelemetry-sdk/src/instrument.cr:53
+      lib/opentelemetry-sdk/src/instrument.cr:47
     
     <br/>
   
@@ -442,11 +452,6 @@ end</code></pre>
   
     
       lib/opentelemetry-sdk/src/log.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/log_collection.cr
     
     <br/>
   
@@ -646,6 +651,11 @@ end</code></pre>
     <br/>
   
     
+      opentelemetry/instrumentation/redis_command.cr
+    
+    <br/>
+  
+    
       opentelemetry/instrumentation/registry.cr
     
     <br/>
@@ -660,24 +670,26 @@ end</code></pre>
 
 
 
-
-
-
-
-
-
-
-
-<div class="methods-inherited">
   
-</div>
+
+  
+
+  
+
+  
 
 
+  <div class="methods-inherited">
+    
+  </div>
 
+  
 
+  
 
+  
 
-
+  
 
 
 </div>

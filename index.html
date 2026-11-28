@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="generator" content="Crystal Docs 1.9.2">
-<meta name="crystal_docs.project_version" content="0.5.3">
+<meta name="generator" content="Crystal Docs 1.21.0">
+<meta name="crystal_docs.project_version" content="0.6.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>opentelemetry-instrumentation 0.5.3</title>
+  <title>opentelemetry-instrumentation 0.6.0</title>
   <script type="text/javascript">
   CrystalDocs.base_path = "";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.5.3
+        0.6.0
       </span>
     </div>
   </div>
@@ -56,6 +56,11 @@
 
   <div class="types-list">
     <ul>
+  
+  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
+      <a href="Fiber.html">Fiber</a>
+      
+    </li>
   
   <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
       <a href="Log.html">Log</a>
@@ -194,15 +199,28 @@
     <use href="#octicon-link"/>
   </svg>
 </a>Usage</h2>
-<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation.cr&quot;</span></code></pre>
-<p>Requiring the top level library will attempt to instrument, via a <code>macro finished</code> block, every component within your project for which there exists instrumentation. Each instrumentation package attempts to determine whether it is safe to install before doing so, by validating that required components are installed, and that their versions are compatible.</p>
-<p>The reason for running the autoinstrumentation within a <code>finished</code> block is to ensure that all other classes have been loaded prior to loading the instrumentation. However, the structure of some softare and frameworks (such as <a href="https://luckyframework.org/">https://luckyframework.org/</a>) prevent this from working properly. If it appears that instrumentation has not been installed, you can check what instruments have been installed by examining the data returned from <code>OpenTelemetry::Instrumentation::Registry.instruments</code>. It may look like this:</p>
+<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation&quot;</span></code></pre>
+<p>Requiring the library installs every instrument whose target is loaded. Each instrument checks that its target class or shard is defined, and that its version is compatible, before it installs.</p>
+<p><strong>Require it after everything it should instrument.</strong> An instrument whose target isn't defined yet when it loads is skipped, and is not revisited. Some frameworks (such as <a href="https://luckyframework.org/">Lucky</a>) load code in an order that defeats this. To see which instruments were installed, check <code>OpenTelemetry::Instrumentation::Registry.instruments</code>:</p>
 <pre><code class="language-crystal">[<span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">CrystalDB</span>,
-<span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">CrystalHttpServer</span>,
-<span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">CrystalLog</span>]
-</code></pre>
-<p>If the array is empty, then no instrumentation was installed. You can require instrumentation manually by requiring the relevant file. For instance, to manually install the DB instrumentation (assuming that DB has been previously required):</p>
-<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation/src/instrumentation/crystal/db&quot;</span></code></pre>
+ <span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">CrystalHttpServer</span>,
+ <span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">CrystalLog</span>]</code></pre>
+<p>If an instrument is missing, require it directly once its target is loaded. For instance, for the DB instrumentation:</p>
+<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;db&quot;</span>
+<span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation/src/opentelemetry/instrumentation/crystal/db&quot;</span></code></pre>
+<p>Call <code>OpenTelemetry.provider.shutdown</code> before the program exits, so that spans still waiting to be exported are sent.</p>
+<h2><a id="what-is-recorded" class="anchor" href="#what-is-recorded">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>What Is Recorded</h2>
+<p>Spans use the OpenTelemetry semantic conventions where they apply. The instrumentation avoids recording data values:</p>
+<ul>
+<li><strong>DB:</strong> <code>db.query.text</code> has string and numeric literals replaced by <code>?</code>. Bound parameter values and connection URIs are never recorded.</li>
+<li><strong>Redis:</strong> <code>db.query.text</code> keeps the command and its first argument (usually the key), and replaces the other arguments with <code>?</code>. The arguments of <code>AUTH</code>, <code>HELLO</code>, and <code>MIGRATE</code> are all masked.</li>
+<li><strong>WebSocket:</strong> only message sizes are recorded, unless <code>OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES</code> is set.</li>
+</ul>
+<p>Each instrument can be turned off with its <code>OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*</code> environment variable; see the generated docs.</p>
 <h2><a id="documentation" class="anchor" href="#documentation">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
@@ -210,6 +228,14 @@
 </a>Documentation</h2>
 <p>The generated docs can all be found here:</p>
 <p><a href="https://wyhaines.github.io/opentelemetry-instrumentation.cr/">https://wyhaines.github.io/opentelemetry-instrumentation.cr/</a></p>
+<h2><a id="development" class="anchor" href="#development">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>Development</h2>
+<pre><code class="language-sh">shards install
+crystal spec</code></pre>
+<p>The Redis specs flush the Redis server on <code>localhost:6379</code>, so they only run when <code>SPEC_ENABLE_REDIS</code> is set. Point them at a throwaway server, never at one with data you want to keep.</p>
 <h2><a id="contributing" class="anchor" href="#contributing">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>

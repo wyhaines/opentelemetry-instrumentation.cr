@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="generator" content="Crystal Docs 1.9.2">
-<meta name="crystal_docs.project_version" content="0.5.3">
+<meta name="generator" content="Crystal Docs 1.21.0">
+<meta name="crystal_docs.project_version" content="0.6.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="../../js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>OpenTelemetry::InstrumentationDocumentation::CrystalGC - opentelemetry-instrumentation 0.5.3</title>
+  <title>OpenTelemetry::InstrumentationDocumentation::CrystalGC - opentelemetry-instrumentation 0.6.0</title>
   <script type="text/javascript">
     CrystalDocs.base_path = "../../";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.5.3
+        0.6.0
       </span>
     </div>
   </div>
@@ -56,6 +56,11 @@
 
   <div class="types-list">
     <ul>
+  
+  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
+      <a href="../../Fiber.html">Fiber</a>
+      
+    </li>
   
   <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
       <a href="../../Log.html">Log</a>
@@ -166,7 +171,9 @@
 <div class="main-content">
 <h1 class="type-name">
 
-  <span class="kind">struct</span> OpenTelemetry::<wbr>InstrumentationDocumentation::<wbr>CrystalGC
+  <span class="kind">
+    struct
+  </span> OpenTelemetry::<wbr>InstrumentationDocumentation::<wbr>CrystalGC
 
 </h1>
 
@@ -209,7 +216,7 @@ prerecorded GC start timestamp.</p>
 instrument creates a fiber that spends most of its life sleeping. One a regular interval, which defaults to
 300 seconds, it will wake, gather current GC stats, and create a span to record those. If there is a currently
 active trace, the span will be injected into that trace. Otherwise, it will be a standalone trace.</p>
-<p><span class="flag orange">TODO</span>  If the API adds a mechanism for creating what is essentially a trace future, this will be changed so that
+<p><span class="flag purple">NOTE</span>  If the API adds a mechanism for creating what is essentially a trace future, this will be changed so that
 it can, based on a config setting, use that. This will let people choose to have GC spans <em>always</em> exist only
 in their own traces, which is probably what makes the most sense in a world where we can't hook directly into
 the GC cycle.</p>
@@ -290,6 +297,8 @@ intervals for GC stats. If not set, defaults to 300 seconds.</p>
 
 
 
+
+
   <h2>
     <a id="defined-in" class="anchor" href="#defined-in">
   <svg class="octicon-link" aria-hidden="true">
@@ -309,6 +318,7 @@ intervals for GC stats. If not set, defaults to 300 seconds.</p>
 
 
 
+  
   <h2>
     <a id="constructors" class="anchor" href="#constructors">
   <svg class="octicon-link" aria-hidden="true">
@@ -327,9 +337,11 @@ intervals for GC stats. If not set, defaults to 300 seconds.</p>
   </ul>
 
 
+  
 
+  
 
-
+  
   <h2>
     <a id="instance-method-summary" class="anchor" href="#instance-method-summary">
   <svg class="octicon-link" aria-hidden="true">
@@ -349,43 +361,50 @@ intervals for GC stats. If not set, defaults to 300 seconds.</p>
 
 
 
+  <div class="methods-inherited">
+    
+      
 
 
-<div class="methods-inherited">
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+  </div>
+
   
-    
-
-
-    
-
-
-    
-
-
-  
-    
-
-
-    
-
-
-    
-
-
-  
-    
-
-
-    
-
-
-    
-
-
-  
-</div>
-
-
   <h2>
     <a id="constructor-detail" class="anchor" href="#constructor-detail">
   <svg class="octicon-link" aria-hidden="true">
@@ -411,9 +430,11 @@ intervals for GC stats. If not set, defaults to 300 seconds.</p>
   
 
 
+  
 
+  
 
-
+  
   <h2>
     <a id="instance-method-detail" class="anchor" href="#instance-method-detail">
   <svg class="octicon-link" aria-hidden="true">
@@ -437,7 +458,6 @@ intervals for GC stats. If not set, defaults to 300 seconds.</p>
       </div>
     </div>
   
-
 
 
 
