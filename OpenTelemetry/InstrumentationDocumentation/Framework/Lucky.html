@@ -112,6 +112,11 @@
       
         <ul>
   
+  <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Framework/Kemal" data-name="opentelemetry::instrumentationdocumentation::framework::kemal">
+      <a href="../../../OpenTelemetry/InstrumentationDocumentation/Framework/Kemal.html">Kemal</a>
+      
+    </li>
+  
   <li class=" current" data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Framework/Lucky" data-name="opentelemetry::instrumentationdocumentation::framework::lucky">
       <a href="../../../OpenTelemetry/InstrumentationDocumentation/Framework/Lucky.html">Lucky</a>
       
@@ -124,6 +129,11 @@
   
 </ul>
 
+      
+    </li>
+  
+  <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Gcry" data-name="opentelemetry::instrumentationdocumentation::gcry">
+      <a href="../../../OpenTelemetry/InstrumentationDocumentation/Gcry.html">Gcry</a>
       
     </li>
   
@@ -209,9 +219,7 @@
     <use href="#octicon-link"/>
   </svg>
 </a>Reference: <a href="https://luckyframework.github.io/lucky/Lucky/RouteHandler.html">https://luckyframework.github.io/lucky/Lucky/RouteHandler.html</a></h3>
-<p>Autoinstrumentation for Lucky is pretty minimal. Other core instrumentation handles most of
-the heavy lifting. This instrumentation package supplements that work my adding the <em>http.route</em>
-attribute to the RouteHandler span, if there is a route to be added.</p>
+<p>Adds the registered Lucky route template to the HTTP server request span.</p>
 <p>To instrument a Lucky application, add the following requires to your <em>src/start_server.cr</em> file:</p>
 <pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation&quot;</span>
 <span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation/src/opentelemetry/instrumentation/**&quot;</span></code></pre>
@@ -237,7 +245,9 @@ ingest of OpenTelemetry.</p>
   </svg>
 </a>Methods Affected</h2>
 <ul>
-<li>Lucky::Renderable#perform_action</li>
+<li>Lucky::Router#add</li>
+<li>Lucky::RouteHandler#call</li>
+<li><code>LuckyRouter::Matcher#match</code> during Lucky route dispatch</li>
 </ul>
 
 

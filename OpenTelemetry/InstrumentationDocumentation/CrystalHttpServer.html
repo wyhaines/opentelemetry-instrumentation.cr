@@ -112,6 +112,11 @@
       
         <ul>
   
+  <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Framework/Kemal" data-name="opentelemetry::instrumentationdocumentation::framework::kemal">
+      <a href="../../OpenTelemetry/InstrumentationDocumentation/Framework/Kemal.html">Kemal</a>
+      
+    </li>
+  
   <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Framework/Lucky" data-name="opentelemetry::instrumentationdocumentation::framework::lucky">
       <a href="../../OpenTelemetry/InstrumentationDocumentation/Framework/Lucky.html">Lucky</a>
       
@@ -124,6 +129,11 @@
   
 </ul>
 
+      
+    </li>
+  
+  <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Gcry" data-name="opentelemetry::instrumentationdocumentation::gcry">
+      <a href="../../OpenTelemetry/InstrumentationDocumentation/Gcry.html">Gcry</a>
       
     </li>
   
@@ -245,7 +255,11 @@ the start to the end of it's handling.</p>
 <li>HTTP::Handler#call_next</li>
 <li>HTTP::Server::RequestProcessor#process and #initialize</li>
 <li>HTTP::Request.from_io during request processing</li>
+<li>HTTP::Server::Response#write_headers and #upgrade</li>
 </ul>
+<p>Framework integrations can call
+<code>OpenTelemetry::Instrumentation::CrystalHttpServer.route = template</code>
+during request dispatch with the matched route template.</p>
 
 
 

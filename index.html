@@ -112,6 +112,11 @@
       
         <ul>
   
+  <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Framework/Kemal" data-name="opentelemetry::instrumentationdocumentation::framework::kemal">
+      <a href="OpenTelemetry/InstrumentationDocumentation/Framework/Kemal.html">Kemal</a>
+      
+    </li>
+  
   <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Framework/Lucky" data-name="opentelemetry::instrumentationdocumentation::framework::lucky">
       <a href="OpenTelemetry/InstrumentationDocumentation/Framework/Lucky.html">Lucky</a>
       
@@ -124,6 +129,11 @@
   
 </ul>
 
+      
+    </li>
+  
+  <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Gcry" data-name="opentelemetry::instrumentationdocumentation::gcry">
+      <a href="OpenTelemetry/InstrumentationDocumentation/Gcry.html">Gcry</a>
       
     </li>
   
@@ -218,9 +228,21 @@
 <ul>
 <li><strong>DB:</strong> <code>db.query.text</code> has string and numeric literals replaced by <code>?</code>. Bound parameter values and connection URIs are never recorded.</li>
 <li><strong>Redis:</strong> <code>db.query.text</code> keeps the command and its first argument (usually the key), and replaces the other arguments with <code>?</code>. The arguments of <code>AUTH</code>, <code>HELLO</code>, and <code>MIGRATE</code> are all masked.</li>
-<li><strong>WebSocket:</strong> only message sizes are recorded, unless <code>OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES</code> is set.</li>
+<li><strong>HTTP</strong> request spans use the stable OpenTelemetry HTTP attributes. Server spans use the method and matched route template when available, and client spans use the method. Frameworks can pass the matched template to <code>OpenTelemetry::Instrumentation::CrystalHttpServer.route = template</code> during dispatch. The default known methods can be replaced with <code>OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS</code>, a comma-separated, case-sensitive list.</li>
+<li><strong>HTTP</strong> server spans record the path, query, and user agent when available. Client spans record the absolute URL with credentials redacted. Both scrub known sensitive query parameters. HTTP body data and generic request and response headers are excluded. Client spans include synchronous streamed response handling and end when the request call returns or raises.</li>
+<li><strong>WebSocket</strong> upgrades produce HTTP spans. Message callbacks and send operations produce internal spans with message metadata. Text payloads require <code>OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES</code>.</li>
+<li><strong>Kemal</strong> (1.9 and later) adds the matched HTTP or WebSocket route template to the HTTP server span when the route is dispatched.</li>
 </ul>
 <p>Each instrument can be turned off with its <code>OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*</code> environment variable; see the generated docs.</p>
+<h3><a id="gcry-process-gc" class="anchor" href="#gcry-process-gc">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>gcry process GC</h3>
+<p>On Crystal 1.21 or later, add <code>gcry</code> (≥ 0.40.0) to your shard dependencies, build with <code>-Dgc_none</code>, and require <code>&quot;gcry&quot;</code> early and <code>&quot;opentelemetry-instrumentation&quot;</code> last.</p>
+<p>Alongside <code>GC Stats</code>, the <code>gcry.stats</code> span reports the pause count, total and maximum pause durations in nanoseconds, and bytes gcry currently has mapped from the OS. Set <code>OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL</code> to adjust the period in seconds (default 300).</p>
+<p>With gcry on <code>CRYSTAL_PATH</code>, run its process-GC spec:</p>
+<pre><code class="language-sh">crystal spec -Dgc_none -Dspec_gcry spec/instrumentation/gcry_spec.cr</code></pre>
 <h2><a id="documentation" class="anchor" href="#documentation">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>

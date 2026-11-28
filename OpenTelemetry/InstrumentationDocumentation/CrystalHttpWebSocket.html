@@ -112,6 +112,11 @@
       
         <ul>
   
+  <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Framework/Kemal" data-name="opentelemetry::instrumentationdocumentation::framework::kemal">
+      <a href="../../OpenTelemetry/InstrumentationDocumentation/Framework/Kemal.html">Kemal</a>
+      
+    </li>
+  
   <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Framework/Lucky" data-name="opentelemetry::instrumentationdocumentation::framework::lucky">
       <a href="../../OpenTelemetry/InstrumentationDocumentation/Framework/Lucky.html">Lucky</a>
       
@@ -124,6 +129,11 @@
   
 </ul>
 
+      
+    </li>
+  
+  <li class=" " data-id="opentelemetry-instrumentation/OpenTelemetry/InstrumentationDocumentation/Gcry" data-name="opentelemetry::instrumentationdocumentation::gcry">
+      <a href="../../OpenTelemetry/InstrumentationDocumentation/Gcry.html">Gcry</a>
       
     </li>
   
@@ -209,8 +219,9 @@
     <use href="#octicon-link"/>
   </svg>
 </a>Reference: <a href="https://crystal-lang.org/api/1.4.0/HTTP/WebSocket.html">https://crystal-lang.org/api/1.4.0/HTTP/WebSocket.html</a></h3>
-<p>Traces WebSocket sends and frame handling while the standard library
-manages message assembly, callbacks, and protocol validation.</p>
+<p>Traces WebSocket upgrades as HTTP client requests. After the upgrade,
+sends and receive callbacks produce internal spans. The standard library
+handles message assembly and protocol validation.</p>
 <h2><a id="configuration" class="anchor" href="#configuration">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
@@ -223,8 +234,8 @@ manages message assembly, callbacks, and protocol validation.</p>
 </li>
 <li>
 <p><code>OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES</code></p>
-<p>If set, text message payloads are recorded in the <code>message</code> attribute. By default only
-<code>message.size</code> is recorded, since payloads can carry credentials or personal data.</p>
+<p>If set, text message payloads are recorded in <code>websocket.message.payload</code>.
+Message sizes are recorded in <code>websocket.message.size</code>.</p>
 </li>
 </ul>
 <h2><a id="version-restrictions" class="anchor" href="#version-restrictions">
@@ -241,8 +252,9 @@ manages message assembly, callbacks, and protocol validation.</p>
   </svg>
 </a>Methods Affected</h2>
 <ul>
-<li><code>HTTP::WebSocket#run</code> or <code>HTTP::WebSocket#receive?</code>, depending on Crystal version</li>
-<li><code>HTTP::WebSocket::Protocol#receive</code> during those operations</li>
+<li><code>HTTP::WebSocket.new</code> during the client handshake</li>
+<li><code>HTTP::Request#to_io</code> during the client handshake</li>
+<li><code>HTTP::WebSocket#on_message</code>, <code>#on_binary</code>, <code>#on_ping</code>, <code>#on_pong</code>, and <code>#on_close</code></li>
 <li><code>HTTP::WebSocket#send</code>, <code>#ping</code>, <code>#pong</code>, <code>#stream</code>, and <code>#close</code></li>
 </ul>
 
