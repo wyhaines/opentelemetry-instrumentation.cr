@@ -62,7 +62,13 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_SPIDER_GAZELLE"
         trace("process_request") do
           span = OpenTelemetry::Trace.current_span
           if span
-            span["http.route"] = search_path
+            # action-controller 4.x passes a combined `search_path`; later
+            # versions pass the method and path separately.
+            {% if @def.args.any? { |arg| arg.name == "search_path".id } %}
+              span["http.route"] = search_path
+            {% else %}
+              span["http.route"] = "#{method}#{req_path}"
+            {% end %}
           end
 
           previous_def

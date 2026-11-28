@@ -2,7 +2,7 @@ require "../spec_helper"
 require "../../src/opentelemetry/instrumentation/frameworks/spider-gazelle"
 
 describe ActionController::Router::RouteHandler do
-  it "should have installed the Lucky instrumetation" do
+  it "should have installed the Spider-Gazelle instrumentation" do
     OpenTelemetry::Instrumentation::Registry.instruments.includes?(OpenTelemetry::Instrumentation::Framework::SpiderGazelle).should be_true
   end
 
@@ -17,7 +17,7 @@ describe ActionController::Router::RouteHandler do
     trace = OpenTelemetry.trace
     trace.in_span("Fake Request") do |_span|
       handler = ActionController::Router::RouteHandler.new
-      handler.call(ActionController::Context.new)
+      handler.call(ActionController::Context.new).should eq :called
     end
 
     memory.rewind
@@ -31,6 +31,6 @@ describe ActionController::Router::RouteHandler do
 
     traces[0]["spans"][0]["kind"].should eq 1
     traces[0]["spans"][0]["name"].should eq "Fake Request"
-    traces[0]["spans"][0]["attributes"]["http.route"].should eq "Home::Index"
+    traces[0]["spans"][0]["attributes"]["http.route"].should eq "GET/items/42"
   end
 end
