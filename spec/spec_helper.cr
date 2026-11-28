@@ -5,6 +5,14 @@ require "./instrumentation/framework_lucky/mocks"
 require "./instrumentation/framework_spider_gazelle/mocks"
 require "redis"
 require "socket"
+require "log"
+require "http/client"
+require "http/server"
+require "http/web_socket"
+# Every instrumentation target must be loaded before the instrumentation, and
+# every spec file must require this helper first: `crystal spec` loads spec
+# files in directory order, and an instrument whose target isn't defined yet is
+# skipped for good.
 require "../src/opentelemetry-instrumentation"
 
 clear_env
@@ -59,7 +67,7 @@ class FindJson
   end
 
   def pull_json
-    return nil if @buffer.empty?
+    return if @buffer.empty?
 
     pos = 0
     start_pos = -1

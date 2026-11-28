@@ -1,3 +1,4 @@
+require "../spec_helper"
 require "./stefanwille_redis_spec_helper"
 require "../../src/opentelemetry/instrumentation/shards/stefanwille_redis"
 
@@ -30,11 +31,16 @@ require "../../src/opentelemetry/instrumentation/shards/stefanwille_redis"
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 if_defined?(Redis::Strategy::SingleStatement) do
-  begin
-    Redis.new
-    redis_is_running = true
-  rescue
-    redis_is_running = false
+  # These specs flush and rewrite the Redis server on localhost:6379, so they
+  # run only when SPEC_ENABLE_REDIS is set. Never point them at a Redis that
+  # holds data you want to keep.
+  redis_is_running = false
+  if ENV["SPEC_ENABLE_REDIS"]?
+    begin
+      Redis.new
+      redis_is_running = true
+    rescue
+    end
   end
 
   memory = IO::Memory.new
@@ -213,7 +219,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
 
           redis.not_nil!.flushdb.should eq("OK")
 
-          redis.not_nil!.get("foo").should eq(nil)
+          redis.not_nil!.get("foo").should be_nil
         end
       end
     else
@@ -253,7 +259,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
             it "#del" do
               redis.not_nil!.set("foo", "test")
               redis.not_nil!.del("foo")
-              redis.not_nil!.get("foo").should eq(nil)
+              redis.not_nil!.get("foo").should be_nil
 
               redis.not_nil!.mset({"foo1" => "bar1", "foo2" => "bar2"})
               redis.not_nil!.del(["foo1", "foo2"]).should eq(2)
@@ -560,7 +566,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.msetnx({"key2": "keep", "key3": "singing"}).should eq(0)
               redis.not_nil!.get("key1").should eq("hello")
               redis.not_nil!.get("key2").should eq("there")
-              redis.not_nil!.get("key3").should eq(nil)
+              redis.not_nil!.get("key3").should be_nil
             end
           else
             pending ":redis is not running: #msetnx"
@@ -856,7 +862,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.rpush("mylist", "world")
               redis.not_nil!.lindex("mylist", 0).should eq("hello")
               redis.not_nil!.lindex("mylist", 1).should eq("world")
-              redis.not_nil!.lindex("mylist", 2).should eq(nil)
+              redis.not_nil!.lindex("mylist", 2).should be_nil
             end
           else
             pending ":redis is not running: #lindex"
@@ -869,7 +875,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.rpush("mylist", "world")
               redis.not_nil!.lpop("mylist").should eq("hello")
               redis.not_nil!.lpop("mylist").should eq("world")
-              redis.not_nil!.lpop("mylist").should eq(nil)
+              redis.not_nil!.lpop("mylist").should be_nil
             end
           else
             pending ":redis is not running: #lpop"
@@ -882,7 +888,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.rpush("mylist", "world")
               redis.not_nil!.rpop("mylist").should eq("world")
               redis.not_nil!.rpop("mylist").should eq("hello")
-              redis.not_nil!.rpop("mylist").should eq(nil)
+              redis.not_nil!.rpop("mylist").should be_nil
             end
           else
             pending ":redis is not running: #rpop"
@@ -982,7 +988,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
 
               # timeout test (#68)
               redis.not_nil!.del("source")
-              redis.not_nil!.brpoplpush("source", "destination", 1).should eq(nil)
+              redis.not_nil!.brpoplpush("source", "destination", 1).should be_nil
             end
           else
             pending ":redis is not running: #brpoplpush"
@@ -1066,7 +1072,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               # sort(redis.not_nil!.spop("myset", count: 2)).should eq(["one", "two"])
 
               redis.not_nil!.del("myset")
-              redis.not_nil!.spop("myset").should eq(nil)
+              redis.not_nil!.spop("myset").should be_nil
             end
           else
             pending ":redis is not running: #spop"
@@ -1243,7 +1249,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.del("myhash")
               redis.not_nil!.hset("myhash", "field1", "foo")
               redis.not_nil!.hdel("myhash", "field1").should eq(1)
-              redis.not_nil!.hget("myhash", "field1").should eq(nil)
+              redis.not_nil!.hget("myhash", "field1").should be_nil
             end
           else
             pending ":redis is not running: #hdel"
@@ -1570,7 +1576,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.zadd("myzset", 1, "one", 2, "two", 3, "three")
               redis.not_nil!.zrank("myzset", "one").should eq(0)
               redis.not_nil!.zrank("myzset", "three").should eq(2)
-              redis.not_nil!.zrank("myzset", "four").should eq(nil)
+              redis.not_nil!.zrank("myzset", "four").should be_nil
             end
           else
             pending ":redis is not running: #zrank"
@@ -1630,7 +1636,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.zadd("myzset", 1, "one", 2, "two", 3, "three")
               redis.not_nil!.zrevrank("myzset", "one").should eq(2)
               redis.not_nil!.zrevrank("myzset", "three").should eq(0)
-              redis.not_nil!.zrevrank("myzset", "four").should eq(nil)
+              redis.not_nil!.zrevrank("myzset", "four").should be_nil
             end
           else
             pending ":redis is not running: #zrevrank"
@@ -1969,10 +1975,8 @@ if_defined?(Redis::Strategy::SingleStatement) do
           describe "#script_kill" do
             if redis_is_running
               it "kills the currently running LUA script" do
-                begin
-                  redis.not_nil!.script_kill
-                rescue Redis::Error
-                end
+                redis.not_nil!.script_kill
+              rescue Redis::Error
               end
             else
               pending ":redis is not running: kills the currently running LUA script"
@@ -2181,7 +2185,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
               Redis.new.publish("mychannel", "11")
               Redis.new.publish("mychannel", "22")
 
-              sleep 0.01
+              sleep 10.milliseconds
               res.should eq ["11", "pong", "22", "pong"]
             end
           else
@@ -2401,16 +2405,16 @@ if_defined?(Redis::Strategy::SingleStatement) do
 
               if namespace
                 r1.get("foo").should eq "abc"
-                r2.get("foo").should eq nil
+                r2.get("foo").should be_nil
                 r2.get("my_namespace::foo").should eq "abc"
-                r3.get("foo").should eq nil
+                r3.get("foo").should be_nil
                 r3.get("my_namespace::foo").should eq "abc"
               else
-                r1.get("foo").should eq nil
+                r1.get("foo").should be_nil
                 r2.get("foo").should eq "abc"
-                r2.get("my_namespace::foo").should eq nil
+                r2.get("my_namespace::foo").should be_nil
                 r3.get("foo").should eq "abc"
-                r3.get("my_namespace::foo").should eq nil
+                r3.get("my_namespace::foo").should be_nil
               end
             end
           else

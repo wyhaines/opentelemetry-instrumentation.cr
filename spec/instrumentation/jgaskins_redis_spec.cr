@@ -1,3 +1,4 @@
+require "../spec_helper"
 require "uuid"
 require "./jgaskins_redis_spec_helper"
 
@@ -41,11 +42,11 @@ if_defined?(Redis::VERSION) do
     end
 
     private macro test(msg, &block)
-      it {{msg}} do
+      it {{ msg }} do
         key = random_key
 
         begin
-          {{yield}}
+          {{ yield }}
         ensure
           redis.del key
         end
@@ -71,12 +72,12 @@ if_defined?(Redis::VERSION) do
         known_key = random_key
 
         begin
-          redis.get(random_key).should eq nil
+          redis.get(random_key).should be_nil
           redis.set(known_key, "hello")
           redis.get(known_key).should eq "hello"
           redis.del(known_key).should eq 1
           redis.del(known_key).should eq 0
-          redis.get(known_key).should eq nil
+          redis.get(known_key).should be_nil
 
           FindJson.from_io(memory)
         ensure
@@ -88,35 +89,35 @@ if_defined?(Redis::VERSION) do
         redis.set key, "foo", ex: 10.milliseconds.from_now
         redis.get(key).should eq "foo"
         sleep 10.milliseconds
-        redis.get(key).should eq nil
+        redis.get(key).should be_nil
       end
 
       test "can expire key after a specified number of seconds" do
         redis.set key, "foo"
         redis.expire key, 1
         sleep 1.5.seconds
-        redis.get(key).should eq nil
+        redis.get(key).should be_nil
       end
 
       test "can expire key at a given timestamp" do
         redis.set key, "foo"
         redis.expireat key, 1.second.from_now
         sleep 1.second
-        redis.get(key).should eq nil
+        redis.get(key).should be_nil
       end
 
       test "can expire key after a specified number of milliseconds" do
         redis.set key, "foo"
         redis.pexpire key, 10
         sleep 100.milliseconds
-        redis.get(key).should eq nil
+        redis.get(key).should be_nil
       end
 
       test "can expire key at a given milliseconds-timestamp" do
         redis.set key, "foo"
         redis.pexpireat key, 10.milliseconds.from_now
         sleep 100.milliseconds
-        redis.get(key).should eq nil
+        redis.get(key).should be_nil
       end
 
       test "can returns the remaining time to live of a key that has a timeout in seconds" do
@@ -133,11 +134,11 @@ if_defined?(Redis::VERSION) do
 
       test "can set a key only if it does not exist" do
         redis.set(key, "foo", nx: true).should eq "OK"
-        redis.set(key, "foo", nx: true).should eq nil
+        redis.set(key, "foo", nx: true).should be_nil
       end
 
       test "can set a key only if it does exist" do
-        redis.set(key, "foo", xx: true).should eq nil
+        redis.set(key, "foo", xx: true).should be_nil
         redis.set key, "foo"
         redis.set(key, "foo", xx: true).should eq "OK"
       end
@@ -147,7 +148,7 @@ if_defined?(Redis::VERSION) do
 
         begin
           redis.set key, "yep"
-          redis.keys.includes?(key).should eq true
+          redis.keys.includes?(key).should be_true
         ensure
           redis.del key
         end
@@ -183,12 +184,12 @@ if_defined?(Redis::VERSION) do
             redis.smembers(key).should eq %w[a]
 
             redis.sadd key, "b"
-            redis.smembers(key).includes?("a").should eq true
-            redis.smembers(key).includes?("b").should eq true
+            redis.smembers(key).includes?("a").should be_true
+            redis.smembers(key).includes?("b").should be_true
 
             redis.srem key, "a"
-            redis.smembers(key).includes?("a").should eq false
-            redis.smembers(key).includes?("b").should eq true
+            redis.smembers(key).includes?("a").should be_false
+            redis.smembers(key).includes?("b").should be_true
           ensure
             redis.del key
           end
@@ -296,7 +297,7 @@ if_defined?(Redis::VERSION) do
         begin
           redis.set key, "42"
           redis.get(key).should eq "42"
-          secondary_db.get(key).should eq nil
+          secondary_db.get(key).should be_nil
         ensure
           redis.del key
           secondary_db.close
@@ -369,7 +370,7 @@ if_defined?(Redis::VERSION) do
             redis.get "fuck"
           end.should be_empty
 
-          redis.get(key).should eq nil
+          redis.get(key).should be_nil
 
           _, nope, _, yep = redis.multi do |redis|
             redis.set key, "nope"
@@ -390,13 +391,13 @@ if_defined?(Redis::VERSION) do
 
               raise "oops"
             ensure
-              redis.get(key).should eq nil
+              redis.get(key).should be_nil
             end
           rescue
           end
 
           # Ensure we're still in the same state
-          redis.get(key).should eq nil
+          redis.get(key).should be_nil
           # Ensure we can still set the key
           redis.set key, "yep"
           redis.get(key).should eq "yep"

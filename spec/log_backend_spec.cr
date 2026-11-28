@@ -12,7 +12,7 @@ describe OpenTelemetry::Instrumentation::LogBackend, tags: ["LogBackend"] do
           config.exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
         end
 
-        random_source = Random::DEFAULT.base64
+        random_source = Random.new.base64
         ::Log.setup(sources: random_source, level: Log::Severity::Trace, backend: OpenTelemetry::Instrumentation::LogBackend.new)
 
         OpenTelemetry.trace.in_span("Fake Span") do |_span|

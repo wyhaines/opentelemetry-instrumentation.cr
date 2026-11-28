@@ -1,7 +1,7 @@
 require "../spec_helper"
 require "sqlite3"
 
-SetupIOAndOtel = ->do
+SetupIOAndOtel = -> do
   memory = IO::Memory.new
   OpenTelemetry.configure do |config|
     config.service_name = "Crystal OTel Instrumentation - DB::Statement"
@@ -12,7 +12,7 @@ SetupIOAndOtel = ->do
   memory
 end
 
-SetupDB = ->do
+SetupDB = -> do
   DB.open "sqlite3://./data.db" do |database|
     database.exec "create table contacts (name text, age integer, timestamp time)"
     database.exec "insert into contacts values (?, ?, ?)", "John Doe", 30, Time.local
