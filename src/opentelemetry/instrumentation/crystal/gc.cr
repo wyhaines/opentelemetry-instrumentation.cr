@@ -73,6 +73,37 @@ end
 unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GC") do
   module OpenTelemetry::Instrumentation
     class GC < OpenTelemetry::Instrumentation::Instrument
+      # Records a span with the current GC statistics.
+      def self.record_stats : Nil
+        OpenTelemetry.trace.in_span("GC Stats") do |span|
+          if ENV["OTEL_CRYSTAL_GC_SIMPLE_STATS"]?
+            stats = ::GC.stats
+            span["gc.bytes_since_gc"] = stats.bytes_since_gc
+            span["gc.free_bytes"] = stats.free_bytes
+            span["gc.heap_size"] = stats.heap_size
+            span["gc.total_bytes"] = stats.total_bytes
+            span["gc.unmapped_bytes"] = stats.unmapped_bytes
+          else
+            stats = ::GC.prof_stats
+            span["gc.bytes_before_gc"] = stats.bytes_before_gc
+            span["gc.bytes_reclaimed_since_gc"] = stats.bytes_reclaimed_since_gc
+            span["gc.bytes_since_gc"] = stats.bytes_since_gc
+            span["gc.free_bytes"] = stats.free_bytes
+            span["gc.gc_no"] = stats.gc_no
+            span["gc.heap_size"] = stats.heap_size
+            span["gc.markers_m1"] = stats.markers_m1
+            span["gc.non_gc_bytes"] = stats.non_gc_bytes
+            span["gc.reclaimed_bytes_before_gc"] = stats.reclaimed_bytes_before_gc
+            span["gc.unmapped_bytes"] = stats.unmapped_bytes
+          end
+        end
+      end
+
+      # The time between GC spans: `OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL` seconds, or 300.
+      def self.interval : Time::Span
+        seconds = ENV["OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL"]?.try(&.to_i?)
+        seconds && seconds > 0 ? seconds.seconds : 300.seconds
+      end
     end
   end
 
@@ -86,30 +117,8 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GC") do
     # create a single-span trace.
     spawn(name: "GC Span Recording") do
       loop do
-        OpenTelemetry.trace.in_span("GC Stats") do |span|
-          if ENV["OTEL_CRYSTAL_GC_SIMPLE_STATS"]?
-            stats = GC.stats
-            span["gc.bytes_since_gc"] = stats.bytes_since_gc
-            span["gc.free_bytes"] = stats.free_bytes
-            span["gc.heap_size"] = stats.heap_size
-            span["gc.total_bytes"] = stats.total_bytes
-            span["gc.unmapped_bytes"] = stats.unmapped_bytes
-          else
-            stats = GC.prof_stats
-            span["gc.bytes_before_gc"] = stats.bytes_before_gc
-            span["gc.bytes_reclaimed_since_gc"] = stats.bytes_reclaimed_since_gc
-            span["gc.bytes_since_gc"] = stats.bytes_since_gc
-            span["gc.free_bytes"] = stats.free_bytes
-            span["gc.gc_no"] = stats.gc_no
-            span["gc.heap_size"] = stats.heap_size
-            span["gc.markers_m1"] = stats.markers_m1
-            span["gc.non_gc_bytes"] = stats.non_gc_bytes
-            span["gc.reclaimed_bytes_before_gc"] = stats.reclaimed_bytes_before_gc
-            span["gc.unmapped_bytes"] = stats.unmapped_bytes
-          end
-        end
-
-        sleep(Time::Span.new(seconds: ENV["OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL"]?.try(&.to_i?) ? ENV["OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL"].to_i : 300))
+        OpenTelemetry::Instrumentation::GC.record_stats
+        sleep OpenTelemetry::Instrumentation::GC.interval
       end
     end
   end
