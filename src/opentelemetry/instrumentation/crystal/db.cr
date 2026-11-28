@@ -46,7 +46,7 @@ require "../instrument"
 struct OpenTelemetry::InstrumentationDocumentation::CrystalDB
 end
 
-unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_DB") do
+unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_DB") do
   if_defined?(::DB::Statement) do
     require "db/version" # The VERSION doesn't appear to be required by default.
   end

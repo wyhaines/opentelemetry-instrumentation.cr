@@ -30,7 +30,7 @@ require "../redis_command"
 struct OpenTelemetry::InstrumentationDocumentation::StefanWilleRedis
 end
 
-unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_STEFANWILLE_REDIS") do
+unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_STEFANWILLE_REDIS") do
   if_defined?(Redis::Strategy::Transaction) do
     module OpenTelemetry::Instrumentation
       class StefanWilleRedis < OpenTelemetry::Instrumentation::Instrument
