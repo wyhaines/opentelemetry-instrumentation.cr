@@ -152,7 +152,10 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_DB") do
           end
 
           # The skip methods take the index where a token starts and return the
-          # index just past it.
+          # index just past it. These comments sit apart from the defs: `crystal docs`
+          # attaches a comment to a following `private def` inside this macro block,
+          # and the re-parsed expansion then fails.
+
           private def self.skip_quoted(bytes : Bytes, index : Int32, backslash_escapes : Bool) : Int32
             quote = bytes[index]
             index += 1
@@ -182,6 +185,7 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_DB") do
 
           # A PostgreSQL dollar-quoted string, `$$...$$` or `$tag$...$tag$`.
           # Returns nil if *index* doesn't start one.
+
           private def self.dollar_quoted_end(bytes : Bytes, index : Int32) : Int32?
             close = index + 1
             while close < bytes.size && (bytes[close].unsafe_chr.ascii_alphanumeric? || bytes[close] == '_'.ord)
