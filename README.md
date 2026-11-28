@@ -53,6 +53,18 @@ Spans use the OpenTelemetry semantic conventions where they apply. The instrumen
 
 Each instrument can be turned off with its `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*` environment variable; see the generated docs.
 
+### gcry process GC
+
+On Crystal 1.21 or later, add `gcry` (≥ 0.40.0) to your shard dependencies, build with `-Dgc_none`, and require `"gcry"` early and `"opentelemetry-instrumentation"` last.
+
+Alongside `GC Stats`, the `gcry.stats` span reports the pause count, total and maximum pause durations in nanoseconds, and bytes gcry currently has mapped from the OS. Set `OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL` to adjust the period in seconds (default 300).
+
+With gcry on `CRYSTAL_PATH`, run its process-GC spec:
+
+```sh
+crystal spec -Dgc_none -Dspec_gcry spec/instrumentation/gcry_spec.cr
+```
+
 ## Documentation
 
 The generated docs can all be found here:
