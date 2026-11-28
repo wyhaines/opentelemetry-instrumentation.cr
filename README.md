@@ -21,31 +21,52 @@ This package provides both the base functionality needed to build instrumentatio
 ## Usage
 
 ```crystal
-require "opentelemetry-instrumentation.cr"
+require "opentelemetry-instrumentation"
 ```
 
-Requiring the top level library will attempt to instrument, via a `macro finished` block, every component within your project for which there exists instrumentation. Each instrumentation package attempts to determine whether it is safe to install before doing so, by validating that required components are installed, and that their versions are compatible.
+Requiring the library installs every instrument whose target is loaded. Each instrument checks that its target class or shard is defined, and that its version is compatible, before it installs.
 
-The reason for running the autoinstrumentation within a `finished` block is to ensure that all other classes have been loaded prior to loading the instrumentation. However, the structure of some softare and frameworks (such as [https://luckyframework.org/](https://luckyframework.org/)) prevent this from working properly. If it appears that instrumentation has not been installed, you can check what instruments have been installed by examining the data returned from `OpenTelemetry::Instrumentation::Registry.instruments`. It may look like this:
+**Require it after everything it should instrument.** An instrument whose target isn't defined yet when it loads is skipped, and is not revisited. Some frameworks (such as [Lucky](https://luckyframework.org/)) load code in an order that defeats this. To see which instruments were installed, check `OpenTelemetry::Instrumentation::Registry.instruments`:
 
 ```crystal
 [OpenTelemetry::Instrumentation::CrystalDB,
-OpenTelemetry::Instrumentation::CrystalHttpServer,
-OpenTelemetry::Instrumentation::CrystalLog]
-
+ OpenTelemetry::Instrumentation::CrystalHttpServer,
+ OpenTelemetry::Instrumentation::CrystalLog]
 ```
 
-If the array is empty, then no instrumentation was installed. You can require instrumentation manually by requiring the relevant file. For instance, to manually install the DB instrumentation (assuming that DB has been previously required):
+If an instrument is missing, require it directly once its target is loaded. For instance, for the DB instrumentation:
 
 ```crystal
-require "opentelemetry-instrumentation/src/instrumentation/crystal/db"
+require "db"
+require "opentelemetry-instrumentation/src/opentelemetry/instrumentation/crystal/db"
 ```
+
+Call `OpenTelemetry.provider.shutdown` before the program exits, so that spans still waiting to be exported are sent.
+
+## What Is Recorded
+
+Spans use the OpenTelemetry semantic conventions where they apply. The instrumentation avoids recording data values:
+
+- **DB:** `db.query.text` has string and numeric literals replaced by `?`. Bound parameter values and connection URIs are never recorded.
+- **Redis:** `db.query.text` keeps the command and its first argument (usually the key), and replaces the other arguments with `?`. The arguments of `AUTH`, `HELLO`, and `MIGRATE` are all masked.
+- **WebSocket:** only message sizes are recorded, unless `OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES` is set.
+
+Each instrument can be turned off with its `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*` environment variable; see the generated docs.
 
 ## Documentation
 
 The generated docs can all be found here:
 
 [https://wyhaines.github.io/opentelemetry-instrumentation.cr/](https://wyhaines.github.io/opentelemetry-instrumentation.cr/)
+
+## Development
+
+```sh
+shards install
+crystal spec
+```
+
+The Redis specs flush the Redis server on `localhost:6379`, so they only run when `SPEC_ENABLE_REDIS` is set. Point them at a throwaway server, never at one with data you want to keep.
 
 ## Contributing
 
