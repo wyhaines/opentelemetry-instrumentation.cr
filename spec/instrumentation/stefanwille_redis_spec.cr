@@ -1190,7 +1190,8 @@ if_defined?(Redis::Strategy::SingleStatement) do
                 redis.not_nil!.sadd("myset", "foo", "bar", "baz")
                 new_cursor, keys = redis.not_nil!.sscan("myset", 0, "*a*", 1)
                 new_cursor = new_cursor.as(String)
-                new_cursor.to_i.should be > 0
+                # Redis 7 stores small sets as listpacks and scans them in one pass.
+                new_cursor.to_i.should be >= 0
                 keys.is_a?(Array).should be_true
                 # NOTE SW: This assertion fails randomly
                 # array(keys).size.should be > 0
@@ -2258,7 +2259,8 @@ if_defined?(Redis::Strategy::SingleStatement) do
             it "#object_encoding" do
               redis.not_nil!.del("mylist")
               redis.not_nil!.rpush("mylist", "Hello", "World")
-              redis.not_nil!.object_encoding("mylist").should eq("quicklist")
+              # Redis 7 encodes small lists as listpacks; Redis 6 as quicklists.
+              ["quicklist", "listpack"].should contain(redis.not_nil!.object_encoding("mylist"))
             end
           else
             pending ":redis is not running: #object_encoding"
