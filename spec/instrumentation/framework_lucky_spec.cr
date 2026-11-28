@@ -2,7 +2,7 @@ require "../spec_helper"
 require "../../src/opentelemetry/instrumentation/frameworks/lucky"
 
 describe Lucky::RouteHandler do
-  it "should have installed the Lucky instrumetation" do
+  it "should have installed the Lucky instrumentation" do
     OpenTelemetry::Instrumentation::Registry.instruments.includes?(OpenTelemetry::Instrumentation::Framework::Lucky).should be_true
   end
 
@@ -17,7 +17,7 @@ describe Lucky::RouteHandler do
     trace = OpenTelemetry.trace
     trace.in_span("Fake Request") do |_span|
       handler = Lucky::RouteHandler.new
-      handler.call(Lucky::Context.new)
+      handler.call(nil).should eq :called
     end
 
     memory.rewind

@@ -41,7 +41,7 @@ require "../instrument"
 #
 # ## Methods Affected
 #
-# * Lucky::RouteHandler#call
+# * Lucky::Renderable#perform_action
 #
 struct OpenTelemetry::InstrumentationDocumentation::Framework::Lucky
 end
@@ -49,24 +49,21 @@ end
 # This allows opt-out of specific instrumentation at compile time, via environment variables.
 # Refer to https://wyhaines.github.io/defined.cr/ for details about all supported check types.
 unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_LUCKY") do
-  if_defined?(Lucky::RouteHandler) do
+  if_defined?(Lucky::Renderable) do
     if_version?(Lucky, :>=, "0.29.0") do
       module OpenTelemetry::Instrumentation::Framework
         class Lucky < OpenTelemetry::Instrumentation::Instrument
         end
       end
 
-      # There are two options here. The other is to monkeypath Lucky::RouteHandler#call
-      # directly, and inject code in it to create the span. This seems less invasive, and
-      # less fragile, but will be a bit slower since the find_action gets called twice.
-      class Lucky::RouteHandler
-        trace("call") do
-          span = OpenTelemetry::Trace.current_span
-          if span
-            handler = Lucky.router.find_action(context.request)
-            if handler
-              span["http.route"] = handler.payload.to_s
-            end
+      # Lucky dispatches a request by calling `perform_action` on the action it
+      # routed to, so recording the route here names the action that actually
+      # handled it, after Lucky's own path handling (such as stripping a format
+      # suffix like `.json`).
+      module Lucky::Renderable
+        trace("perform_action") do
+          if span = OpenTelemetry::Trace.current_span
+            span["http.route"] = self.class.name
           end
 
           previous_def
