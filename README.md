@@ -52,6 +52,7 @@ Spans use the OpenTelemetry semantic conventions where they apply. The instrumen
 - **HTTP** request spans use the stable OpenTelemetry HTTP attributes. Server spans use the method and matched route template when available, and client spans use the method. Frameworks can pass the matched template to `OpenTelemetry::Instrumentation::CrystalHttpServer.route = template` during dispatch. The default known methods can be replaced with `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS`, a comma-separated, case-sensitive list.
 - **HTTP** server spans record the path, query, and user agent when available. Client spans record the absolute URL with credentials redacted. Both scrub known sensitive query parameters. HTTP body data and generic request and response headers are excluded. Client spans include synchronous streamed response handling and end when the request call returns or raises.
 - **WebSocket** upgrades produce HTTP spans. Message callbacks and send operations produce internal spans with message metadata. Text payloads require `OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES`.
+- **Kemal** (1.9 and later) adds the matched HTTP or WebSocket route template to the HTTP server span when the route is dispatched.
 
 Each instrument can be turned off with its `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*` environment variable; see the generated docs.
 

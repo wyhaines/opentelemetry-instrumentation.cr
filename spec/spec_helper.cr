@@ -9,6 +9,7 @@
 require "defined"
 require "spec"
 require "db"
+require "./instrumentation/framework_kemal/mocks"
 require "./instrumentation/framework_lucky/mocks"
 require "./instrumentation/framework_spider_gazelle/mocks"
 require "redis"
