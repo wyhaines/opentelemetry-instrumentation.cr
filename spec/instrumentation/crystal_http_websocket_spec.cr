@@ -42,10 +42,11 @@ end
 
 describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
   describe "receive" do
+    # A client-side protocol sends masked frames and receives unmasked frames.
     it "can read a small text packet" do
       data = Bytes[0x81, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f]
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: true)
 
       buffer = Bytes.new(64)
       result = ws.receive(buffer)
@@ -57,7 +58,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
       data = Bytes[0x81, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f,
         0x81, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f]
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: true)
 
       buffer = Bytes.new(3)
 
@@ -76,7 +77,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
       data = Bytes[0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58,
         0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58]
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: false)
 
       buffer = Bytes.new(3)
 
@@ -96,7 +97,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
         0x01, 0x03, 0x48, 0x65, 0x6c, 0x80, 0x02, 0x6c, 0x6f]
 
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: true)
 
       buffer = Bytes.new(10)
 
@@ -114,7 +115,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
     it "read ping packet" do
       data = Bytes[0x89, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f]
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: true)
 
       buffer = Bytes.new(64)
       result = ws.receive(buffer)
@@ -127,7 +128,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
         0x89, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f,
         0x80, 0x02, 0x6c, 0x6f]
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: true)
 
       buffer = Bytes.new(64)
 
@@ -147,7 +148,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
     it "read long packet" do
       data = File.read(datapath("websocket_longpacket.bin"))
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: false)
 
       buffer = Bytes.new(2048)
 
@@ -163,7 +164,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
       data.copy_from(header)
 
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: true)
 
       buffer = Bytes.new(0x010000)
 
@@ -174,7 +175,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
     it "can read a close packet" do
       data = Bytes[0x88, 0x00]
       io = IO::Memory.new(data)
-      ws = HTTP::WebSocket::Protocol.new(io)
+      ws = HTTP::WebSocket::Protocol.new(io, masked: true)
 
       buffer = Bytes.new(64)
       result = ws.receive(buffer)
@@ -337,7 +338,40 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
     end
   end
 
-  each_ip_family do |_family, _, any_address|
+  it "streams text through the instrumented WebSocket" do
+    wire = IO::Memory.new
+    websocket = HTTP::WebSocket.new(wire, sync_close: false)
+    websocket.stream(binary: false, frame_size: 3) do |io|
+      io << "Hello"
+    end
+
+    wire.rewind
+    client = HTTP::WebSocket::Protocol.new(wire, masked: true)
+    buffer = Bytes.new(5)
+    assert_text_packet client.receive(buffer), 3, final: false
+    assert_text_packet client.receive(buffer[3, 2]), 2, final: true
+    String.new(buffer).should eq "Hello"
+  end
+
+  {% if HTTP::WebSocket.methods.any? { |method| method.name == "receive?" } %}
+    it "keeps binary messages from run callbacks intact across frames" do
+      input = IO::Memory.new
+      client = HTTP::WebSocket::Protocol.new(input, masked: true, sync_close: false)
+      client.send(Bytes[1, 2, 3])
+      client.send(Bytes[4, 5, 6])
+      client.close
+      input.rewind
+
+      websocket = HTTP::WebSocket.new(IO::Stapled.new(input, IO::Memory.new))
+      messages = [] of Bytes
+      websocket.on_binary { |message| messages << message }
+      websocket.run
+
+      messages.should eq [Bytes[1, 2, 3], Bytes[4, 5, 6]]
+    end
+  {% end %}
+
+  each_ip_family do |_family, loopback, _|
     it "negotiates over HTTP correctly" do
       address_chan = Channel(Socket::IPAddress).new
       close_chan = Channel({Int32, String}).new
@@ -360,7 +394,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
         end
 
         http_server = http_ref = HTTP::Server.new([ws_handler])
-        address = http_server.bind_tcp(any_address, 0)
+        address = http_server.bind_tcp(loopback, 0)
         address_chan.send(address)
         http_server.listen
       end
@@ -406,7 +440,7 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
 
         http_server = http_ref = HTTP::Server.new([ws_handler])
 
-        address = http_server.bind_tls(any_address, context: server_context)
+        address = http_server.bind_tls(loopback, context: server_context)
         address_chan.send(address)
         http_server.listen
       end
@@ -485,13 +519,6 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
   end
 
   it "doesn't compress upgrade response body" do
-    memory = IO::Memory.new
-    OpenTelemetry.configure do |config|
-      config.service_name = "Crystal OTel Instrumentation - HTTP::Server"
-      config.service_version = "1.0.0"
-      config.exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-    end
-
     compress_handler = HTTP::CompressHandler.new
     ws_handler = HTTP::WebSocketHandler.new do |ws, _ctx|
       ws.on_message do |str|
@@ -513,18 +540,6 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
       client.run
       message.should eq("hello")
     end
-
-    sleep(Time::Span.new(seconds: 1))
-
-    client_traces, server_traces = FindJson.from_io(memory)
-
-    {% begin %}
-    {% if flag? :DEBUG %}
-    pp client_traces
-    pp "---------------"
-    pp server_traces
-    {% end %}
-    {% end %}
   end
 
   describe "handshake fails if server does not verify Sec-WebSocket-Key" do
@@ -568,4 +583,28 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
   typeof(HTTP::WebSocket.new("localhost", "/"))
   typeof(HTTP::WebSocket.new("ws://localhost"))
   typeof(HTTP::WebSocket.new(URI.parse("ws://localhost"), headers: HTTP::Headers{"X-TEST_HEADER" => "some-text"}))
+end
+
+describe OpenTelemetry::Instrumentation::CrystalHttpWebSocket do
+  it "records message sizes, and payloads only when capture is enabled" do
+    checkout_config do
+      memory = IO::Memory.new
+      OpenTelemetry.configure do |config|
+        config.exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
+      end
+      ws = HTTP::WebSocket.new(IO::Memory.new)
+
+      ws.send("private payload")
+      ENV["OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES"] = "1"
+      ws.send("shared payload")
+      ws.send(Bytes[0xff, 0x00])
+      ENV.delete("OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES")
+      OpenTelemetry.provider.shutdown.should be_true
+
+      memory.to_s.should_not contain "private payload"
+      sends = FindJson.from_io(memory)[0].map(&.["spans"][0]["attributes"])
+      sends.map(&.["message.size"]).should eq [15, 14, 2]
+      sends.map(&.["message"]?).should eq [nil, "shared payload", "[BINARY DATA]"]
+    end
+  end
 end
