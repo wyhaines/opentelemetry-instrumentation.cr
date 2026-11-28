@@ -1,4 +1,5 @@
 require "../instrument"
+require "./http_client"
 
 # # OpenTelemetry::Instrumentation::CrystalHttpServer
 #
@@ -33,18 +34,30 @@ require "../instrument"
 # * HTTP::Handler#call_next
 # * HTTP::Server::RequestProcessor#process and #initialize
 # * HTTP::Request.from_io during request processing
+# * HTTP::Server::Response#write_headers and #upgrade
+#
+# Framework integrations can call
+# `OpenTelemetry::Instrumentation::CrystalHttpServer.route = template`
+# during request dispatch with the matched route template.
 struct OpenTelemetry::InstrumentationDocumentation::CrystalHttpServer
 end
 
 unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
   if_defined?(::HTTP::Server) do
-    # :nodoc:
     module OpenTelemetry::Instrumentation
       class CrystalHttpServer < OpenTelemetry::Instrumentation::Instrument
       end
     end
 
     if_version?(Crystal, :>=, "1.0.0") do
+      class OpenTelemetry::Instrumentation::CrystalHttpServer
+        # Updates the active server request span from inside a routing handler.
+        # Pass the registered path template with parameter placeholders intact.
+        def self.route=(template : String) : Nil
+          Fiber.current.otel_http_server_request.try &.route = template
+        end
+      end
+
       module HTTP::Handler
         trace("call_next") do
           if next_handler = @next
@@ -52,8 +65,6 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
               previous_def
             end
           else
-            span = OpenTelemetry::Trace.current_span
-            span["http.status_code"] = HTTP::Status::NOT_FOUND.value if span
             previous_def
           end
         end
@@ -63,22 +74,41 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
         property otel_http_server_request : OpenTelemetry::Instrumentation::CrystalHttpServer::RequestScope?
       end
 
+      # :nodoc:
       class OpenTelemetry::Instrumentation::CrystalHttpServer::RequestScope
-        alias TraceParent = OpenTelemetry::Propagation::TraceContext::TraceParent
+        alias TraceContext = OpenTelemetry::Propagation::TraceContext
+        alias TraceParent = TraceContext::TraceParent
+        alias Semantics = OpenTelemetry::Instrumentation::HttpSemantics
 
         @input : IO
-        property response : HTTP::Server::Response?
+        @output : IO
         @trace : OpenTelemetry::Trace?
         @span : OpenTelemetry::Span?
         @previous_trace : OpenTelemetry::Trace?
         @previous_span : OpenTelemetry::Span?
+        @span_method = "HTTP"
+        @upgraded = false
+        @exception : Exception?
 
-        def initialize(@input)
+        getter peer : Socket::Address?
+        getter local : Socket::Address?
+
+        def initialize(@input, @output, @scheme : String)
+          input = @input
+          begin
+            @peer = input.remote_address if input.responds_to?(:remote_address)
+            @local = input.local_address if input.responds_to?(:local_address)
+          rescue IO::Error
+            # Address lookup is optional and the stdlib still owns the connection.
+          end
         end
 
         def parsing?(io)
-          @input.same?(io) && !@response.try(&.upgrade_handler) &&
-            (@span.nil? || @span == OpenTelemetry.current_span)
+          !@upgraded && @input.same?(io) && (@span.nil? || @span == OpenTelemetry.current_span)
+        end
+
+        def writing?(io)
+          !@span.nil? && @output.same?(io)
         end
 
         def start(request : HTTP::Request | HTTP::Status)
@@ -86,35 +116,56 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
           fiber = Fiber.current
           @previous_trace = fiber.current_trace
           @previous_span = fiber.current_span
-          # Each request has its own trace, even on a reused connection.
           @trace = fiber.current_trace = trace
           if request.is_a?(HTTP::Request)
             trace_request(trace, request)
           else
-            @span = span = OpenTelemetry.in_span("ERROR #{request.code}")
+            @span = span = OpenTelemetry.in_span("HTTP")
             span.server!
-            span["http.status_code"] = request.code
-            span.add_event("Malformed Request or Error") { |event| event["http.status_code"] = request.code }
-            span.status.error!("Malformed Request or Error: #{request.code} -> #{request.description}")
+            # The parser can reject a request before its method is known.
+            span["http.request.method"] = "_OTHER"
           end
         end
 
-        def finish
-          return unless trace = @trace
+        def route=(template)
+          if (span = @span) && !template.empty?
+            span["http.route"] = template
+            span.name = "#{@span_method} #{template}"
+          end
+        end
 
-          @trace = nil
+        def record_status(code)
           return unless span = @span
 
-          @span = nil
-          if (response = @response) && response.status_code >= 400
-            span.status.error!("HTTP Error: #{response.status.code} -> #{response.status.description}")
+          span["http.response.status_code"] = code
+          if 500 <= code < 600 && !@exception
+            span["error.type"] = code.to_s
+            span.status.error!
+          end
+        end
+
+        def record_exception(error)
+          @exception ||= error if @span
+        end
+
+        def upgrade
+          @upgraded = true
+          finish
+        end
+
+        def finish
+          return unless (trace = @trace) && (span = @span)
+
+          @trace = @span = nil
+          if ex = @exception
+            Semantics.record_exception(span, ex)
+            @exception = nil
           end
           trace.close_span(span)
         ensure
           if trace
             Fiber.current.current_trace = @previous_trace
             Fiber.current.current_span = @previous_span
-            @response = nil
           end
         end
 
@@ -123,40 +174,106 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
             trace.trace_id = parent.context.trace_id
             trace.span_context.trace_id = parent.context.trace_id
             trace.span_context.trace_state = parent.context.trace_state
-            request.headers.delete("traceparent")
-            request.headers.delete("tracestate")
           end
 
-          path = request_path(request)
-          @span = span = OpenTelemetry.in_span("#{request.method} #{path || request.resource}")
+          method = Semantics.request_method(request.method)
+          @span_method = Semantics.method_name(method)
+          @span = span = OpenTelemetry.in_span(@span_method)
           span.server!
           if parent
             span.parent = parent
             span.context.parent_id = parent.span_id
-            span["parentId"] = parent.span_id.hexstring
-            span["parent.id"] = parent.span_id.hexstring
           end
-          span["http.host"] = request.hostname.to_s
-          span["http.method"] = request.method
-          span["http.flavor"] = request.version.split("/").last
-          if path
-            span["http.scheme"] = request.scheme
-            span["http.url"] = request.full_url
+          Semantics.record_method(span, method, request.method)
+          Semantics.record_protocol(span, request.version)
+          headers = request.headers
+          if user_agent = headers["User-Agent"]?
+            span["user_agent.original"] = user_agent
           end
-          if length = content_length(request)
-            span["http.response_content_length"] = length
+
+          if peer = @peer
+            Semantics.record_peer(span, peer)
           end
-          span["guid"] = span.span_id.hexstring
+          record_target(span, request)
         end
 
-        private def request_path(request)
-          request.path
-        rescue URI::Error
+        private def record_target(span, request)
+          headers = request.headers
+          forwarded = forwarded_attributes(headers["Forwarded"]?)
+          target = request_target(request)
+          scheme = forwarded["proto"]? || first_forwarded(headers["X-Forwarded-Proto"]?)
+          span["url.scheme"] = (scheme || target.try(&.scheme) || @scheme).downcase
+          if target
+            span["url.path"] = target.path
+            if query = target.query
+              span["url.query"] = Semantics.redact_query(query)
+            end
+          end
+
+          record_server_address(span, target, forwarded, headers)
+          record_client_address(span, forwarded, headers)
         end
 
-        private def content_length(request)
-          request.content_length
-        rescue ArgumentError | OverflowError
+        private def record_server_address(span, target, forwarded, headers)
+          authority = target if target.try(&.hostname).presence
+          authority ||= Semantics.authority(forwarded["host"]?) ||
+                        Semantics.authority(first_forwarded(headers["X-Forwarded-Host"]?)) ||
+                        Semantics.authority(headers["Host"]?)
+          if authority && (name = authority.hostname)
+            span["server.address"] = name
+            if port = authority.port
+              span["server.port"] = port
+            end
+          elsif (local = @local) && (address = socket_name(local))
+            span["server.address"] = address
+            span["server.port"] = local.port if local.is_a?(Socket::IPAddress)
+          end
+        end
+
+        private def record_client_address(span, forwarded, headers)
+          for_value = forwarded["for"]? || first_forwarded(headers["X-Forwarded-For"]?)
+          client = if for_value && !for_value.compare("unknown", case_insensitive: true).zero? && !for_value.starts_with?('_')
+                     Semantics.authority(for_value).try(&.hostname) ||
+                       (for_value if Socket::IPAddress.valid?(for_value))
+                   end
+          if address = client || socket_name(@peer)
+            span["client.address"] = address
+          end
+        end
+
+        private def request_target(request)
+          resource = request.resource
+          if resource.matches?(/\A[a-z][a-z\d+.-]*:\/\//i)
+            Semantics.parse_url(resource)
+          else
+            request.uri
+          end
+        rescue URI::Error | ArgumentError
+          nil
+        end
+
+        private def socket_name(address)
+          case address
+          when Socket::IPAddress   then address.address
+          when Socket::UNIXAddress then address.path
+          end
+        end
+
+        private def first_forwarded(value)
+          value.try(&.partition(',').first.strip.presence)
+        end
+
+        private def forwarded_attributes(value)
+          attributes = {} of String => String
+          if first = first_forwarded(value)
+            first.split(';').each do |parameter|
+              name, _, value = parameter.partition('=')
+              if entry = value.strip.strip('"').presence
+                attributes[name.strip.downcase] = entry
+              end
+            end
+          end
+          attributes
         end
 
         private def extract_parent(headers)
@@ -164,13 +281,15 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
           return unless header && TraceParent.valid?(header)
 
           # The SDK extracts into the current span when no explicit context is given.
-          parent = OpenTelemetry::Span.new("Phantom Parent")
+          parent = OpenTelemetry::Span.new("HTTP remote parent")
           fiber = Fiber.current
           previous_span = fiber.current_span
           fiber.current_span = parent
           begin
-            if (context = OpenTelemetry::Propagation::TraceContext.new.extract(headers)).is_a?(OpenTelemetry::SpanContext) && context.valid?
+            if (context = TraceContext.new.extract(headers)).is_a?(OpenTelemetry::SpanContext) && context.valid?
               parent.is_recording = false
+              context.remote = true
+              context.trace_flags = TraceParent.from_string(header).trace_flags
               parent.context = context
               parent
             end
@@ -195,42 +314,46 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
             previous_def
           end
         end
-
-        def full_url
-          local_addr = local_address
-          port = if local_addr && local_addr.is_a?(Socket::IPAddress)
-                   ":#{local_addr.port}"
-                 else
-                   ""
-                 end
-          "#{scheme}://#{hostname}#{port}#{resource}"
-        end
-
-        def scheme
-          if u = uri
-            u.scheme.to_s.empty? ? version.split("/").first.downcase : u.scheme.to_s.downcase
-          else
-            ""
-          end
-        end
       end
 
       class HTTP::Server
         trace("handle_client") do
           OpenTelemetry.in_span("HTTP::Server connection") do |span|
-            span.server!
             begin
-              if io.responds_to?(:remote_address) && (remote_addr = io.remote_address).is_a?(Socket::IPAddress)
-                span["net.peer.ip"] = remote_addr.address
-                span["net.peer.port"] = remote_addr.port
-              end
-              if io.responds_to?(:local_address) && (local_addr = io.local_address).is_a?(Socket::IPAddress)
-                span["http.host"] = local_addr.address
+              if io.responds_to?(:remote_address)
+                OpenTelemetry::Instrumentation::HttpSemantics.record_peer(span, io.remote_address)
               end
             rescue IO::Error
               # Let the stdlib handle and close the connection.
             end
             previous_def
+          end
+        end
+
+        class Response
+          trace("write_headers") do
+            scope = Fiber.current.otel_http_server_request
+            recording = scope && scope.writing?(@io)
+            begin
+              result = previous_def
+              scope.try &.record_status(status_code) if recording
+              result
+            rescue ex
+              scope.try &.record_exception(ex) if recording
+              raise ex
+            end
+          end
+
+          def upgrade(&block : IO ->) : Nil
+            scope = Fiber.current.otel_http_server_request
+            if scope && scope.writing?(@io)
+              previous_def do |io|
+                scope.upgrade
+                block.call(io)
+              end
+            else
+              previous_def(&block)
+            end
           end
         end
 
@@ -246,21 +369,28 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
           # Newer Crystal delegates the two-IO overload to the single-IO overload.
           {% if @type.methods.any? { |method| method.name == "process" && method.args.size == 1 } %}
             def process(io : IO) : Nil
-              with_request_tracing(io) { previous_def }
+              with_request_tracing(io, io) { previous_def }
             end
           {% else %}
             def process(input : IO, output : IO) : Nil
-              with_request_tracing(input) { previous_def }
+              with_request_tracing(input, output) { previous_def }
             end
           {% end %}
 
-          private def with_request_tracing(input, &)
+          private def with_request_tracing(input, output, &)
             fiber = Fiber.current
             previous_scope = fiber.otel_http_server_request
-            scope = OpenTelemetry::Instrumentation::CrystalHttpServer::RequestScope.new(input)
+            scheme = "http"
+            {% unless flag?(:without_openssl) %}
+              scheme = "https" if input.is_a?(OpenSSL::SSL::Socket)
+            {% end %}
+            scope = OpenTelemetry::Instrumentation::CrystalHttpServer::RequestScope.new(input, output, scheme)
             fiber.otel_http_server_request = scope
             begin
               yield
+            rescue ex
+              scope.record_exception(ex)
+              raise ex
             ensure
               fiber.otel_http_server_request = previous_scope
               scope.finish
@@ -269,26 +399,16 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
 
           private def instrument_handler(handler) : HTTP::Handler::HandlerProc
             ->(context : Context) do
-              Fiber.current.otel_http_server_request.try &.response = context.response
-              request_span = OpenTelemetry.current_span
+              # The stdlib catches this exception and may send a different status.
+              # Hold it until the actual response status is available.
               error = nil
-              OpenTelemetry.in_span("Invoke handler #{handler.class.name}") do |span|
+              OpenTelemetry.in_span("Invoke handler #{handler.class.name}") do |_span|
                 handler.call(context)
               rescue ex
                 error = ex
-                span.add_event("exception") do |event|
-                  event["exception.type"] = ex.class.name
-                  event["exception.message"] = ex.message.to_s
-                  event["exception.backtrace"] = ex.backtrace.join("\n")
-                end
               end
               if ex = error
-                if request_span && !ex.is_a?(ClientError)
-                  request_span.status.error!(ex.message.to_s)
-                  unless context.response.closed? || context.response.wrote_headers?
-                    request_span["http.status_code"] = HTTP::Status::INTERNAL_SERVER_ERROR.value
-                  end
-                end
+                Fiber.current.otel_http_server_request.try &.record_exception(ex)
                 raise ex
               end
             end

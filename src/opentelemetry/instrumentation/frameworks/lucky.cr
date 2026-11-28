@@ -1,4 +1,5 @@
 require "../instrument"
+require "../crystal/http_server"
 
 # # OpenTelemetry::Instrumentation::FrameWork::Lucky
 #
@@ -7,9 +8,7 @@ require "../instrument"
 #
 # ### Reference: [https://luckyframework.github.io/lucky/Lucky/RouteHandler.html](https://luckyframework.github.io/lucky/Lucky/RouteHandler.html)
 #
-# Autoinstrumentation for Lucky is pretty minimal. Other core instrumentation handles most of
-# the heavy lifting. This instrumentation package supplements that work my adding the *http.route*
-# attribute to the RouteHandler span, if there is a route to be added.
+# Adds the registered Lucky route template to the HTTP server request span.
 #
 # To instrument a Lucky application, add the following requires to your *src/start_server.cr* file:
 #
@@ -41,7 +40,9 @@ require "../instrument"
 #
 # ## Methods Affected
 #
-# * Lucky::Renderable#perform_action
+# * Lucky::Router#add
+# * Lucky::RouteHandler#call
+# * `LuckyRouter::Matcher#match` during Lucky route dispatch
 #
 struct OpenTelemetry::InstrumentationDocumentation::Framework::Lucky
 end
@@ -56,19 +57,51 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_LUCKY") do
         end
       end
 
-      # Lucky dispatches a request by calling `perform_action` on the action it
-      # routed to, so recording the route here names the action that actually
-      # handled it, after Lucky's own path handling (such as stripping a format
-      # suffix like `.json`).
-      module Lucky::Renderable
-        trace("perform_action") do
-          if span = OpenTelemetry::Trace.current_span
-            span["http.route"] = self.class.name
-          end
-
-          previous_def
+      {% if OpenTelemetry::Instrumentation.has_constant?(:CrystalHttpServer) && Lucky.has_constant?(:Router) && Lucky.has_constant?(:RouteHandler) %}
+        class Fiber
+          property? otel_lucky_route_lookup = false
         end
-      end
+
+        class Lucky::RouteHandler
+          trace("call") do
+            fiber = Fiber.current
+            previous_lookup = fiber.otel_lucky_route_lookup?
+            fiber.otel_lucky_route_lookup = true
+            begin
+              previous_def
+            ensure
+              fiber.otel_lucky_route_lookup = previous_lookup
+            end
+          end
+        end
+
+        class Lucky::Router
+          trace("add") do
+            result = previous_def
+            templates = @matcher.otel_lucky_templates ||= LuckyRouter::Matcher(String).new
+            templates.add(method.to_s, path, path)
+            result
+          end
+        end
+
+        class LuckyRouter::Matcher(T)
+          # Lucky's match returns the action and params. The same action can
+          # serve multiple templates, so match the registered templates too.
+          property otel_lucky_templates : LuckyRouter::Matcher(String)?
+
+          def match(method : String, path_to_match : String) : LuckyRouter::Match(T)?
+            result = previous_def
+            fiber = Fiber.current
+            if (templates = @otel_lucky_templates) && fiber.otel_lucky_route_lookup?
+              fiber.otel_lucky_route_lookup = false
+              if result && (template = templates.match(method, path_to_match))
+                OpenTelemetry::Instrumentation::CrystalHttpServer.route = template.payload
+              end
+            end
+            result
+          end
+        end
+      {% end %}
     end
   end
 end

@@ -1,5 +1,5 @@
-require "./websocket_spec_helper"
 require "../spec_helper"
+require "./websocket_spec_helper"
 require "http/web_socket"
 require "random/secure"
 require "../support/fibers"
@@ -586,6 +586,60 @@ describe HTTP::WebSocket, tags: ["HTTP::WebSocket"] do
 end
 
 describe OpenTelemetry::Instrumentation::CrystalHttpWebSocket do
+  it "traces both sides of the upgrade with HTTP attributes and propagation" do
+    checkout_config do
+      memory = IO::Memory.new
+      exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
+      OpenTelemetry.configure(&.exporter = exporter)
+      handler = HTTP::WebSocketHandler.new(&.close)
+      server = HTTP::Server.new([handler])
+      address = server.bind_unused_port("127.0.0.1")
+      run_server(server) do
+        HTTP::WebSocket.new("127.0.0.1", "/socket?sig=secret", port: address.port).run
+      end
+      exporter.shutdown.should be_true
+
+      client, other = FindJson.from_io(memory)
+      outbound = client.flat_map(&.["spans"].as_a).find! { |span| span["name"] == "GET" }
+      inbound = other.flat_map(&.["spans"].as_a).find! { |span| span["name"] == "GET" }
+      outbound["attributes"]["url.full"].should eq "http://127.0.0.1:#{address.port}/socket?sig=REDACTED"
+      outbound["attributes"]["http.response.status_code"].should eq 101
+      inbound["attributes"]["http.response.status_code"].should eq 101
+      inbound["attributes"]["url.query"].should eq "sig=REDACTED"
+      inbound["traceId"].should eq outbound["traceId"]
+      inbound["parentSpanId"].should eq outbound["spanId"]
+    end
+  end
+
+  it "traces one assembled message across fragments" do
+    checkout_config do
+      memory = IO::Memory.new
+      exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
+      OpenTelemetry.configure(&.exporter = exporter)
+      ENV["OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES"] = "1"
+      # Newer Crystal preserves a partial data message across control frames.
+      frames = {% if HTTP::WebSocket.has_method?(:receive?) %}
+                 Bytes[0x01, 0x03, 0x48, 0x65, 0x6c, 0x89, 0x01, 0x21, 0x80, 0x02, 0x6c, 0x6f]
+               {% else %}
+                 Bytes[0x01, 0x03, 0x48, 0x65, 0x6c, 0x80, 0x02, 0x6c, 0x6f]
+               {% end %}
+      protocol = HTTP::WebSocket::Protocol.new(IO::Stapled.new(IO::Memory.new(frames), IO::Memory.new), sync_close: false, masked: true)
+      ws = HTTP::WebSocket.new(protocol)
+      messages = [] of String
+      ws.on_message { |message| messages << message }
+      ws.run
+      messages.should eq ["Hello"]
+      exporter.shutdown.should be_true
+
+      _, other = FindJson.from_io(memory)
+      spans = other.flat_map(&.["spans"].as_a)
+      received = spans.select { |span| span["name"].as_s.starts_with?("HTTP::WebSocket handle ") }
+      received.map(&.["name"]).should eq ["HTTP::WebSocket handle text"]
+      received.first["attributes"]["websocket.message.size"].should eq 5
+      received.first["attributes"]["websocket.message.payload"].should eq "Hello"
+    end
+  end
+
   it "records message sizes, and payloads only when capture is enabled" do
     checkout_config do
       memory = IO::Memory.new
@@ -599,12 +653,20 @@ describe OpenTelemetry::Instrumentation::CrystalHttpWebSocket do
       ws.send("shared payload")
       ws.send(Bytes[0xff, 0x00])
       ENV.delete("OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES")
+      ws.close(1000, "private reason")
       OpenTelemetry.provider.shutdown.should be_true
 
       memory.to_s.should_not contain "private payload"
-      sends = FindJson.from_io(memory)[0].map(&.["spans"][0]["attributes"])
-      sends.map(&.["message.size"]).should eq [15, 14, 2]
-      sends.map(&.["message"]?).should eq [nil, "shared payload", "[BINARY DATA]"]
+      memory.to_s.should_not contain "private reason"
+      client, other = FindJson.from_io(memory)
+      spans = (client + other).flat_map(&.["spans"].as_a)
+      sends = spans.select { |span| span["name"] == "HTTP::WebSocket do send" }
+      sends.map(&.["kind"]).should eq [1, 1, 1]
+      sends.map(&.["attributes"]["websocket.message.size"]).should eq [15, 14, 2]
+      sends.map(&.["attributes"]["websocket.message.payload"]?).should eq [nil, "shared payload", "[BINARY DATA]"]
+      close = spans.find! { |span| span["name"] == "HTTP::WebSocket do close" }
+      close["attributes"]["websocket.close.code"].should eq 1000
+      close["attributes"]["websocket.message.payload"]?.should be_nil
     end
   end
 end

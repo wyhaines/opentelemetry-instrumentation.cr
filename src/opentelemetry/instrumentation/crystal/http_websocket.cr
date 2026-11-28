@@ -1,4 +1,5 @@
 require "../instrument"
+require "./http_client"
 
 # # OpenTelemetry::Instrumentation::CrystalHttpWebSocket
 #
@@ -8,8 +9,9 @@ require "../instrument"
 #
 # ### Reference: [https://crystal-lang.org/api/1.4.0/HTTP/WebSocket.html](https://crystal-lang.org/api/1.4.0/HTTP/WebSocket.html)
 #
-# Traces WebSocket sends and frame handling while the standard library
-# manages message assembly, callbacks, and protocol validation.
+# Traces WebSocket upgrades as HTTP client requests. After the upgrade,
+# sends and receive callbacks produce internal spans. The standard library
+# handles message assembly and protocol validation.
 #
 # ## Configuration
 #
@@ -19,8 +21,8 @@ require "../instrument"
 #
 # - `OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES`
 #
-#   If set, text message payloads are recorded in the `message` attribute. By default only
-#   `message.size` is recorded, since payloads can carry credentials or personal data.
+#   If set, text message payloads are recorded in `websocket.message.payload`.
+#   Message sizes are recorded in `websocket.message.size`.
 #
 # ## Version Restrictions
 #
@@ -28,8 +30,9 @@ require "../instrument"
 #
 # ## Methods Affected
 #
-# - `HTTP::WebSocket#run` or `HTTP::WebSocket#receive?`, depending on Crystal version
-# - `HTTP::WebSocket::Protocol#receive` during those operations
+# - `HTTP::WebSocket.new` during the client handshake
+# - `HTTP::Request#to_io` during the client handshake
+# - `HTTP::WebSocket#on_message`, `#on_binary`, `#on_ping`, `#on_pong`, and `#on_close`
 # - `HTTP::WebSocket#send`, `#ping`, `#pong`, `#stream`, and `#close`
 #
 struct OpenTelemetry::InstrumentationDocumentation::CrystalHttpWebSocket
@@ -37,155 +40,140 @@ end
 
 unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
   if_defined?(::HTTP::WebSocket) do
-    # This exists to record the instrumentation in the OpenTelemetry::Instrumentation::Registry,
-    # which may be used by other code/tools to introspect the installed instrumentation.
     # :nodoc:
     module OpenTelemetry::Instrumentation
       class CrystalHttpWebSocket < OpenTelemetry::Instrumentation::Instrument
-        # Message payloads can hold anything, so they are recorded only when
-        # `OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES` is set. Their size is
-        # always recorded.
-        def self.capture_messages? : Bool
-          !ENV["OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES"]?.nil?
+        alias Semantics = HttpSemantics
+
+        def self.trace_handshake(host, path, port, tls, original_uri : URI? = nil, &)
+          scheme = tls ? "https" : "http"
+          default_port = tls ? 443 : 80
+          address = URI.unwrap_ipv6(host)
+          target = original_uri || Semantics.parse_url(path)
+          uri = URI.new(scheme: scheme, host: address, port: port, path: target.try(&.path.presence) || "/",
+            query: target.try(&.query), user: original_uri.try(&.user), password: original_uri.try(&.password),
+            fragment: target.try(&.fragment))
+          Semantics::ClientExchange.trace("GET", address, port || default_port, uri) do |exchange|
+            fiber = Fiber.current
+            previous_handshake = fiber.otel_websocket_handshake
+            fiber.otel_websocket_handshake = exchange
+            begin
+              yield
+            ensure
+              fiber.otel_websocket_handshake = previous_handshake
+            end
+          end
         end
 
-        def self.record_message(span, message, binary : Bool = false) : Nil
-          case message
-          when Nil
-          when Bytes
-            span["message.size"] = message.size
-            span["message"] = binary ? "[BINARY DATA]" : String.new(message) if capture_messages?
-          else
-            text = message.to_s
-            span["message.size"] = text.bytesize
-            span["message"] = binary ? "[BINARY DATA]" : text if capture_messages?
+        def self.trace_operation(name, message = nil, *, binary : Bool = false, code = nil, &)
+          OpenTelemetry.in_span(name) do |span|
+            if message
+              size = message.is_a?(String) ? message.bytesize : message.size
+              span["websocket.message.size"] = size
+              if ENV.has_key?("OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES")
+                span["websocket.message.payload"] = binary ? "[BINARY DATA]" : message.to_s
+              end
+            end
+            span["websocket.close.code"] = code.to_i if code
+            yield span
+          rescue ex
+            Semantics.record_exception(span, ex)
+            raise ex
           end
         end
       end
     end
 
     if_version?(Crystal, :>=, "1.0.0") do
+      {% unless OpenTelemetry::Instrumentation.has_constant?(:CrystalHttpClient) %}
+        OpenTelemetry::Instrumentation::HttpSemantics.install_response_hook
+      {% end %}
+
       class Fiber
-        property otel_websocket_receiver : OpenTelemetry::Instrumentation::CrystalHttpWebSocket::Receiver?
+        property otel_websocket_handshake : OpenTelemetry::Instrumentation::HttpSemantics::ClientExchange?
       end
 
-      class OpenTelemetry::Instrumentation::CrystalHttpWebSocket::Receiver
-        getter protocol : HTTP::WebSocket::Protocol
-        @span : OpenTelemetry::Span?
-        @trace : OpenTelemetry::Trace?
-
-        def initialize(@protocol)
-        end
-
-        def trace_frame(info, buffer)
-          span = OpenTelemetry.in_span("HTTP::WebSocket handle #{info.opcode.to_s.downcase}")
-          @span = span
-          @trace = OpenTelemetry::Trace.current_trace
-          span.server!
-          unless info.opcode.continuation?
-            OpenTelemetry::Instrumentation::CrystalHttpWebSocket.record_message(span, buffer[0, info.size], binary: info.opcode.binary?)
+      class HTTP::Request
+        trace("to_io") do
+          exchange = Fiber.current.otel_websocket_handshake
+          if exchange && exchange.input.nil? && method == "GET" && headers.has_key?("Sec-WebSocket-Key")
+            exchange.attach_input(io)
+            OpenTelemetry::Instrumentation::HttpSemantics.inject(exchange.span, headers)
           end
-        end
-
-        def finish_frame(error : Exception? = nil)
-          return unless (trace = @trace) && (span = @span)
-
-          @span = @trace = nil
-          if error && !error.span_status_message_set?
-            span.status.error!(error.message)
-            span.add_event("exception") do |event|
-              event["exception.type"] = error.class.name
-              event["exception.message"] = error.message.to_s
-              event["exception.backtrace"] = error.backtrace.join("\n")
-            end
-          end
-          trace.close_span(span)
-        end
-      end
-
-      class HTTP::WebSocket::Protocol
-        trace("receive") do
-          receiver = Fiber.current.otel_websocket_receiver
-          if receiver && receiver.protocol.same?(self)
-            # The previous frame's callbacks have returned before the next read.
-            receiver.finish_frame
-            info = previous_def
-            receiver.trace_frame(info, buffer)
-            info
-          else
-            previous_def
-          end
+          previous_def
         end
       end
 
       class HTTP::WebSocket
-        # Newer Crystal implements #run in terms of #receive?.
-        {% if @type.methods.any? { |method| method.name == "receive?" } %}
-          trace("receive?") do
-            trace_received_frames { previous_def }
+        def self.new(host : String, path : String, port : Int32? = nil, tls : HTTP::Client::TLSContext = nil, headers : HTTP::Headers = HTTP::Headers.new) : self
+          OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_handshake(host, path, port, tls) { previous_def }
+        end
+
+        def self.new(uri : URI | String, headers : HTTP::Headers = HTTP::Headers.new) : self
+          target = uri.is_a?(URI) ? uri : OpenTelemetry::Instrumentation::HttpSemantics.parse_url(uri)
+          if target && (host = target.hostname.presence)
+            tls = target.scheme.in?("wss", "https")
+            OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_handshake(host, target.request_target, target.port, tls, target) { previous_def }
+          else
+            previous_def
           end
-        {% else %}
-          trace("run") do
-            trace_received_frames { previous_def }
+        end
+
+        {% for entry in [
+                          {"on_message", "text", "String"},
+                          {"on_binary", "binary", "Bytes"},
+                          {"on_ping", "ping", "String"},
+                          {"on_pong", "pong", "String"},
+                        ] %}
+          def {{ entry[0].id }}(&callback : {{ entry[2].id }} ->) : Proc({{ entry[2].id }}, Nil)
+            previous_def do |message|
+              OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
+                {{ "HTTP::WebSocket handle #{entry[1].id}" }}, message, binary: {{ entry[1] == "binary" }}
+              ) { |_span| callback.call(message) }
+            end
+            callback
           end
         {% end %}
 
-        private def trace_received_frames(&)
-          fiber = Fiber.current
-          previous_receiver = fiber.otel_websocket_receiver
-          receiver = OpenTelemetry::Instrumentation::CrystalHttpWebSocket::Receiver.new(@ws)
-          fiber.otel_websocket_receiver = receiver
-          error = nil
-          begin
-            yield
-          rescue ex
-            error = ex
-            raise ex
-          ensure
-            fiber.otel_websocket_receiver = previous_receiver
-            receiver.finish_frame(error)
+        def on_close(&callback : CloseCode, String ->) : Proc(CloseCode, String, Nil)
+          previous_def do |code, message|
+            OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
+              "HTTP::WebSocket handle close", message, code: code
+            ) { |_span| callback.call(code, message) }
           end
+          callback
         end
 
         trace("send") do
-          OpenTelemetry.in_span("HTTP::WebSocket do send") do |span|
-            span.client!
-            OpenTelemetry::Instrumentation::CrystalHttpWebSocket.record_message(span, message, binary: message.is_a?(Bytes))
-            previous_def
-          end
+          OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
+            "HTTP::WebSocket do send", message, binary: message.is_a?(Bytes)
+          ) { |_span| previous_def }
         end
 
         trace("ping") do
-          OpenTelemetry.in_span("HTTP::WebSocket do ping") do |span|
-            span.client!
-            OpenTelemetry::Instrumentation::CrystalHttpWebSocket.record_message(span, message, binary: message.is_a?(Bytes))
-            previous_def
-          end
+          OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
+            "HTTP::WebSocket do ping", message, binary: message.is_a?(Bytes)
+          ) { |_span| previous_def }
         end
 
         trace("pong") do
-          OpenTelemetry.in_span("HTTP::WebSocket do pong") do |span|
-            span.client!
-            OpenTelemetry::Instrumentation::CrystalHttpWebSocket.record_message(span, message, binary: message.is_a?(Bytes))
-            previous_def
-          end
+          OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
+            "HTTP::WebSocket do pong", message, binary: message.is_a?(Bytes)
+          ) { |_span| previous_def }
         end
 
         trace("stream") do
-          OpenTelemetry.in_span("HTTP::WebSocket do stream") do |span|
-            span.client!
-            span["message.binary"] = binary
+          OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation("HTTP::WebSocket do stream") do |span|
+            span["websocket.message.binary"] = binary
             previous_def
           end
         end
 
         trace("close") do
-          OpenTelemetry.in_span("HTTP::WebSocket do close") do |span|
-            span.client!
-            span["close_code"] = code.to_s
-            OpenTelemetry::Instrumentation::CrystalHttpWebSocket.record_message(span, message)
-            previous_def
-          end
+          close_code = code || (CloseCode::NormalClosure if message)
+          OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
+            "HTTP::WebSocket do close", message, code: close_code
+          ) { |_span| previous_def }
         end
       end
     end

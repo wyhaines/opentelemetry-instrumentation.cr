@@ -1,4 +1,5 @@
 require "../instrument"
+require "../crystal/http_server"
 
 # # OpenTelemetry::Instrumentation::FrameWork::SpiderGazelle
 #
@@ -7,9 +8,7 @@ require "../instrument"
 #
 # ### Reference: [action-controller/router/route_handler.cr](https://github.com/spider-gazelle/action-controller/blob/master/src/action-controller/router/route_handler.cr)
 #
-# Autoinstrumentation for Spider-Gazelle is pretty minimal. Other core instrumentation handles most of
-# the heavy lifting. This instrumentation package supplements that work by adding the *http.route*
-# attribute to the RouteHandler span, if there is a route to be added.
+# Adds the registered Spider-Gazelle route template to the HTTP server request span.
 #
 # To instrument a Spider-Gazelle application, add the following requires to your *src/config.cr* file:
 #
@@ -42,7 +41,7 @@ require "../instrument"
 #
 # ## Methods Affected
 #
-# * ActionController::Router::RouteHandler#process_request
+# * ActionController::Router::RouteHandler#add_route
 #
 struct OpenTelemetry::InstrumentationDocumentation::Framework::SpiderGazelle
 end
@@ -57,23 +56,18 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_SPIDER_GAZELLE")
         end
       end
 
-      # the process_request function is designed for OpenTelemetry tracing
-      class ActionController::Router::RouteHandler
-        trace("process_request") do
-          span = OpenTelemetry::Trace.current_span
-          if span
-            # action-controller 4.x passes a combined `search_path`; later
-            # versions pass the method and path separately.
-            {% if @def.args.any? { |arg| arg.name == "search_path".id } %}
-              span["http.route"] = search_path
-            {% else %}
-              span["http.route"] = "#{method}#{req_path}"
-            {% end %}
+      {% if OpenTelemetry::Instrumentation.has_constant?(:CrystalHttpServer) %}
+        class ActionController::Router::RouteHandler
+          trace("add_route") do
+            dispatch, head = action
+            instrumented = typeof(dispatch).new do |context, head_request|
+              OpenTelemetry::Instrumentation::CrystalHttpServer.route = path
+              dispatch.call(context, head_request)
+            end
+            previous_def(method, path, {instrumented, head})
           end
-
-          previous_def
         end
-      end
+      {% end %}
     end
   end
 end
