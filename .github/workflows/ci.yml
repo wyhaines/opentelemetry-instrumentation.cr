@@ -23,11 +23,15 @@ jobs:
     name: Crystal ${{ matrix.crystal }}
     steps:
       - uses: actions/checkout@v7
-      - name: Install SQLite
-        run: apt-get update && apt-get -qy install libsqlite3-dev
+      - name: Install SQLite and Redis
+        run: apt-get update && apt-get -qy install libsqlite3-dev redis-server
+      - name: Start Redis
+        run: redis-server --daemonize yes && redis-cli ping
       - name: Install dependencies
         run: shards install
       - name: Run tests
+        env:
+          SPEC_ENABLE_REDIS: "1"
         run: crystal spec --stats --progress --error-trace -D DEBUG
       - name: Linting
         run: crystal tool format --check
