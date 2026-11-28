@@ -8,10 +8,7 @@ require "../instrument"
 #
 # ### Reference: [https://crystal-lang.org/api/1.4.1/HTTP/Client.html](https://crystal-lang.org/api/1.4.1/HTTP/Client.html)
 #
-# The HTTP::Client auto-instrumentation redefactirs the `HTTP::Client#io` method from a large method to a very small one,
-# and moves most of the work into two new methods, `HTTP::Client#do_connect` and `HTTP::Client#do_connect_ssl`, which can
-# then be instrumented, and can receive some additional code to capture some information which is normally discarded, but
-# which the semantic conventions for HTTP spans calls for. It then uses a `#def_around_exec` block to complete the instrumentation.
+# Traces HTTP requests, new connections, and TLS negotiation.
 #
 # ## Configuration
 #
@@ -25,19 +22,9 @@ require "../instrument"
 #
 # ## Methods Affected
 #
-# - `HTTP::Client.io`
-#
-#   Refactored from a large method to a small method that calls `#do_connect`.
-#
-# - `HTTP::Client#do_connect`
-#
-#   Capture some information about the connection that is thrown away in the original method,
-#   and the utilize it in the instrumentation wrapper that follows.
-#
-# - `HTTP::Client#do_connect_ssl`
-#
-#   Capture some information about the connection that is thrown away in the original method,
-#   and the utilize it in the instrumentation wrapper that follows.
+# - `HTTP::Client#around_exec`
+# - `HTTP::Client#io`
+# - `OpenSSL::SSL::Socket::Client#initialize` during HTTP client connections
 #
 struct OpenTelemetry::InstrumentationDocumentation::CrystalHttpClient
 end
@@ -75,66 +62,50 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
         end
       end
 
-      class HTTP::Client
-        private def io
-          io = @io
-          return io if io
-          unless @reconnect
-            raise "This HTTP::Client cannot be reconnected"
+      {% unless flag?(:without_openssl) %}
+        class Fiber
+          property otel_http_client_connecting = false
+        end
+
+        class OpenSSL::SSL::Socket::Client
+          trace("initialize") do
+            if Fiber.current.otel_http_client_connecting
+              span = OpenTelemetry.in_span("Negotiate SSL")
+            end
+            previous_def
+          rescue ex
+            span.try &.status.error!(ex.message)
+            raise ex
+          ensure
+            OpenTelemetry.close_span if span
           end
-
-          do_connect
         end
+      {% end %}
 
-        def do_connect
-          hostname = @host.starts_with?('[') && @host.ends_with?(']') ? @host[1..-2] : @host
-          io = TCPSocket.new hostname, @port, @dns_timeout, @connect_timeout
-          io.read_timeout = @read_timeout if @read_timeout
-          io.write_timeout = @write_timeout if @write_timeout
-          io.sync = false
+      class HTTP::Client
+        trace("io") do
+          if @io || !@reconnect
+            previous_def
+          else
+            OpenTelemetry.in_span("HTTP::Client Connect") do |span|
+              span.client!
+              span["net.peer.name"] = @host
+              span["net.peer.port"] = @port
 
-          {% if !flag?(:without_openssl) %}
-            io = do_connect_ssl(io)
-          {% end %}
-
-          @io = io
-        end
-
-        def do_connect_ssl(io)
-          if tls = @tls
-            tcp_socket = io
-            begin
-              io = OpenSSL::SSL::Socket::Client.new(tcp_socket, context: tls, sync_close: true, hostname: @host)
-            rescue ex
-              # don't leak the TCP socket when the SSL connection failed
-              tcp_socket.close
-              raise ex
+              {% unless flag?(:without_openssl) %}
+                fiber = Fiber.current
+                was_connecting = fiber.otel_http_client_connecting
+                fiber.otel_http_client_connecting = true
+                begin
+                  previous_def
+                ensure
+                  fiber.otel_http_client_connecting = was_connecting
+                end
+              {% else %}
+                previous_def
+              {% end %}
             end
           end
-
-          io
-        end
-      end
-
-      # #### Actual Instrumentation Here. This way, if the above gets accepted into Crystal
-      # #### core, we just need to delete everything above here and we are good to go.
-
-      class HTTP::Client
-        trace("do_connect") do
-          OpenTelemetry.in_span("HTTP::Client Connect") do |span|
-            span.client!
-            io = previous_def
-            span["net.peer.name"] = @host
-            span["net.peer.port"] = @port
-
-            io
-          end.not_nil!
-        end
-
-        trace("do_connect_ssl") do
-          OpenTelemetry.in_span("Negotiate SSL") do |_span|
-            previous_def
-          end.not_nil!
         end
 
         def_around_exec do |request|
@@ -144,11 +115,12 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
             span["http.port"] = port
             span["http.method"] = request.method
             span["http.flavor"] = request.version.split("/").last
-            span["http.scheme"] = request.scheme
+            scheme = @tls ? "https" : "http"
+            span["http.scheme"] = scheme
             if content_length = request.content_length
               span["http.response_content_length"] = content_length
             end
-            span["http.url"] = "#{request.scheme}://#{host}:#{port}#{request.resource}"
+            span["http.url"] = "#{scheme}://#{host}:#{port}#{request.resource}"
             span["guid"] = span.span_id.hexstring
 
             OpenTelemetry::Propagation::TraceContext.new(span.context).inject(request.headers).not_nil!
