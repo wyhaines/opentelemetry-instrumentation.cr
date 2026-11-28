@@ -13,7 +13,7 @@ dependencies:
     github: wyhaines/tracer.cr
   opentelemetry-sdk:
     github: wyhaines/opentelemetry-sdk.cr
-    version: ~> 1.0
+    branch: main
   defined:
     github: wyhaines/defined.cr
 
