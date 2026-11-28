@@ -676,6 +676,8 @@ if_defined?(Redis::Strategy::SingleStatement) do
           describe "#scan" do
             if redis_is_running
               it "no options" do
+                # SCAN returns a nonzero cursor only when the keyspace holds more keys than COUNT.
+                50.times { |i| redis.not_nil!.set("scan.fill.#{i}", "x") }
                 redis.not_nil!.set("foo", "Hello world")
                 new_cursor, keys = redis.not_nil!.scan(0)
                 new_cursor = new_cursor.as(String)
@@ -688,6 +690,8 @@ if_defined?(Redis::Strategy::SingleStatement) do
 
             if redis_is_running
               it "with match" do
+                # SCAN returns a nonzero cursor only when the keyspace holds more keys than COUNT.
+                50.times { |i| redis.not_nil!.set("scan.fill.#{i}", "x") }
                 redis.not_nil!.set("scan.match1", "1")
                 redis.not_nil!.set("scan.match2", "2")
                 new_cursor, keys = redis.not_nil!.scan(0, "scan.match*")
@@ -702,6 +706,8 @@ if_defined?(Redis::Strategy::SingleStatement) do
 
             if redis_is_running
               it "with match and count" do
+                # SCAN returns a nonzero cursor only when the keyspace holds more keys than COUNT.
+                50.times { |i| redis.not_nil!.set("scan.fill.#{i}", "x") }
                 redis.not_nil!.set("scan.match1", "1")
                 redis.not_nil!.set("scan.match2", "2")
                 new_cursor, keys = redis.not_nil!.scan(0, "scan.match*", 1)
