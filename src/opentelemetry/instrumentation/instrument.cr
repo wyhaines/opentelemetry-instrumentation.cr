@@ -9,7 +9,7 @@ module OpenTelemetry
       end
 
       def self.instrument_name
-        self.name.gsub(/^OpenTelemetry::Instrumentation::/, "")
+        name.gsub(/^OpenTelemetry::Instrumentation::/, "")
       end
     end
   end

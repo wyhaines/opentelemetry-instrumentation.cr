@@ -140,15 +140,15 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
         def_around_exec do |request|
           OpenTelemetry.in_span("HTTP::Client #{request.method}") do |span|
             span.client!
-            span["http.host"] = self.host
-            span["http.port"] = self.port
+            span["http.host"] = host
+            span["http.port"] = port
             span["http.method"] = request.method
             span["http.flavor"] = request.version.split("/").last
             span["http.scheme"] = request.scheme
             if content_length = request.content_length
               span["http.response_content_length"] = content_length
             end
-            span["http.url"] = "#{request.scheme}://#{self.host}:#{self.port}#{request.resource}"
+            span["http.url"] = "#{request.scheme}://#{host}:#{port}#{request.resource}"
             span["guid"] = span.span_id.hexstring
 
             OpenTelemetry::Propagation::TraceContext.new(span.context).inject(request.headers).not_nil!

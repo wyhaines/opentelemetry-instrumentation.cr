@@ -76,8 +76,8 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_LOG") do
                                      error:  Severity::Error,
                                      fatal:  Severity::Fatal,
                                    } %}
-        def {{method.id}}(*, exception : Exception? = nil)
-          severity = Severity.new({{severity}})
+        def {{ method.id }}(*, exception : Exception? = nil)
+          severity = Severity.new({{ severity }})
           if (span = OpenTelemetry::Trace.current_span) && level <= severity
             # There is an active span, so attach this log
             dsl = Emitter.new(@source, severity, exception)
