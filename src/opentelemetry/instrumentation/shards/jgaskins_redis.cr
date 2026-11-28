@@ -1,4 +1,5 @@
 require "../instrument"
+require "../redis_command"
 
 # # OpenTelemetry::Instrumentation::JGaskinsRedis
 #
@@ -31,23 +32,22 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_JGASKINS_REDIS") do
     if_version?(Redis, :>=, "0.3.1") do
       class Redis::Connection
         trace("run") do
-          OpenTelemetry.in_span("Redis #{command[0..1]? ? command[0..1].join(' ') : ""}") do |span|
+          OpenTelemetry.in_span(OpenTelemetry::Instrumentation::RedisCommand.span_name(command)) do |span|
             span.client!
-            span["net.peer.name"] = @uri.host.to_s
-            span["net.transport"] = case socket = @socket
-                                    when UNIXSocket
-                                      "Unix"
-                                    when TCPSocket, OpenSSL::SSL::Socket::Client
-                                      "ip_tcp"
-                                    else
-                                      socket.class.name # Generic fallback, but is unlikely to happen
-                                    end
+            span["db.system.name"] = "redis"
+            span["db.operation.name"] = OpenTelemetry::Instrumentation::RedisCommand.operation(command)
+            span["db.query.text"] = OpenTelemetry::Instrumentation::RedisCommand.query_text(command)
+            span["db.namespace"] = (@uri.path.presence || "/")[1..].presence || "0"
+            @uri.host.presence.try { |host| span["server.address"] = host }
+            @uri.port.try { |port| span["server.port"] = port }
+            span["network.transport"] = "tcp"
 
-            span["db.system"] = "redis"
-            span["db.statement"] = command.map(&.to_s.inspect_unquoted).join(' ')
-            span["db.redis.database_index"] = (@uri.path.presence || "/")[1..].presence.to_s
-
-            previous_def
+            begin
+              previous_def
+            rescue error
+              span["error.type"] = error.class.name
+              raise error
+            end
           end
         end
       end
