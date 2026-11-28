@@ -38,8 +38,9 @@ unless_disabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_JGASKINS_REDIS") do
             span["db.operation.name"] = OpenTelemetry::Instrumentation::RedisCommand.operation(command)
             span["db.query.text"] = OpenTelemetry::Instrumentation::RedisCommand.query_text(command)
             span["db.namespace"] = (@uri.path.presence || "/")[1..].presence || "0"
-            @uri.host.presence.try { |host| span["server.address"] = host }
-            @uri.port.try { |port| span["server.port"] = port }
+            # The same defaults the client connects with.
+            span["server.address"] = @uri.host.presence || "localhost"
+            span["server.port"] = @uri.port || 6379
             span["network.transport"] = "tcp"
 
             begin
