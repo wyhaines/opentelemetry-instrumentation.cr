@@ -2,30 +2,36 @@ name: OpenTelemetry Instrumentation CI
 
 on:
   schedule:
-    - cron:  '0 3 * * *'
+    - cron: "0 3 * * *"
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     container:
-      image: crystallang/crystal
+      image: crystallang/crystal:${{ matrix.crystal }}
 
+    strategy:
+      fail-fast: false
+      matrix:
+        crystal: ["1.19.0", latest]
+
+    name: Crystal ${{ matrix.crystal }}
     steps:
-    - uses: actions/checkout@v2
-    - name: apt update
-      run: apt update
-    - name: Install SQLite
-      run: apt-get -qy install libsqlite3-dev
-    - name: Install dependencies
-      run: shards install
-    - name: Crystal Version
-      run: crystal --version
-    - name: Run tests
-      run: crystal spec --stats --progress --error-trace -D DEBUG
-    - name: Run Ameba
-      run: bin/ameba
+      - uses: actions/checkout@v7
+      - name: Install SQLite
+        run: apt-get update && apt-get -qy install libsqlite3-dev
+      - name: Install dependencies
+        run: shards install
+      - name: Run tests
+        run: crystal spec --stats --progress --error-trace -D DEBUG
+      - name: Linting
+        run: crystal tool format --check
+      - name: Run Ameba
+        run: mkdir -p bin && crystal build -o bin/ameba lib/ameba/bin/ameba.cr && bin/ameba
+      - name: Build docs
+        run: crystal docs

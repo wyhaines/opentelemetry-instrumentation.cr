@@ -2,9 +2,9 @@ name: OpenTelemetry Instrumentation Docs Build
 
 on:
   schedule:
-    - cron:  '0 4 * * *'
+    - cron: "0 4 * * *"
   push:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
   build:
@@ -14,17 +14,15 @@ jobs:
       image: crystallang/crystal
 
     steps:
-    - uses: actions/checkout@v2
-    - name: apt update
-      run: apt update
-    - name: Install SQLite
-      run: apt-get -qy install libsqlite3-dev
-    - name: Install dependencies
-      run: shards install
-    - name: Build docs
-      run: crystal docs
-    - name: Deploy
-      uses: peaceiris/actions-gh-pages@v3
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        publish_dir: ./docs
+      - uses: actions/checkout@v7
+      - name: Install SQLite
+        run: apt-get update && apt-get -qy install libsqlite3-dev
+      - name: Install dependencies
+        run: shards install
+      - name: Build docs
+        run: crystal docs
+      - name: Deploy
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./docs

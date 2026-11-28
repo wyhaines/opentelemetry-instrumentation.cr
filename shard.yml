@@ -4,7 +4,7 @@ version: 0.6.0
 authors:
   - Kirk Haines <wyhaines@gmail.com>
 
-crystal: ">1.3.0"
+crystal: "~> 1.19"
 
 license: "Apache 2.0"
 
@@ -13,14 +13,14 @@ dependencies:
     github: wyhaines/tracer.cr
   opentelemetry-sdk:
     github: wyhaines/opentelemetry-sdk.cr
-    branch: main
+    version: ~> 1.0
   defined:
     github: wyhaines/defined.cr
-    
+
 development_dependencies:
   ameba:
     github: crystal-ameba/ameba
-    version: ~> 1.6.4
+    version: ~> 1.7
   sqlite3:
     github: crystal-lang/crystal-sqlite3
   # Only one of these can be enabled, since they sit in the exact same namespace.
