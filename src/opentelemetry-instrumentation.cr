@@ -1,7 +1,6 @@
 require "defined"
 require "opentelemetry-api"
 require "tracer"
-require "./ext/*"
 require "./opentelemetry-instrumentation/log_backend"
 
 # There is a puzzle here. Ideally, this require is executed from a `finished` block.

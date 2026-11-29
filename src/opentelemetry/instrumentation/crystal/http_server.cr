@@ -37,12 +37,12 @@ require "./http_client"
 # * HTTP::Server::Response#write_headers and #upgrade
 #
 # Framework integrations can call
-# `OpenTelemetry::Instrumentation::CrystalHttpServer.route = template`
+# `OpenTelemetry::Instrumentation.http_route = template`
 # during request dispatch with the matched route template.
 struct OpenTelemetry::InstrumentationDocumentation::CrystalHttpServer
 end
 
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
   if_defined?(::HTTP::Server) do
     module OpenTelemetry::Instrumentation
       class CrystalHttpServer < OpenTelemetry::Instrumentation::Instrument
@@ -127,14 +127,12 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
           return if OpenTelemetry::Context.current.instrumentation_suppressed?
 
           if request.is_a?(HTTP::Request)
-            method = Semantics.request_method(request.method)
-            @span_method = Semantics.method_name(method)
-            attrs = request_attributes(request, method)
+            @span_method, attrs = request_attributes(request)
             parent = Semantics.extract(request.headers)
           else
             # A parser rejection has no request headers to extract.
             @span_method = "HTTP"
-            attrs = {"http.request.method" => "_OTHER"}
+            attrs = OpenTelemetry::Attributes.build { |attributes| attributes["http.request.method"] = "_OTHER" }
             parent = OpenTelemetry::Context.root
           end
           @span = span = CrystalHttpServer::TRACER.start_span(@span_method, context: parent, kind: :server, attributes: attrs)
@@ -181,8 +179,9 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
           @span = @token = @exception = nil
         end
 
-        private def request_attributes(request, method)
-          OpenTelemetry::Attributes.build do |attributes|
+        private def request_attributes(request)
+          method = Semantics.request_method(request.method)
+          attrs = OpenTelemetry::Attributes.build do |attributes|
             Semantics.record_method(attributes, method, request.method)
             Semantics.record_protocol(attributes, request.version)
             if user_agent = request.headers["User-Agent"]?
@@ -193,6 +192,10 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
             end
             record_target(attributes, request)
           end
+          {Semantics.method_name(method), attrs}
+        rescue ex
+          OpenTelemetry.handle_error(ex, "Could not compute HTTP server request attributes")
+          {"HTTP", OpenTelemetry::Attributes::EMPTY}
         end
 
         private def record_target(span, request)
@@ -213,7 +216,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
         end
 
         private def record_server_address(span, target, forwarded, headers)
-          authority = target if target.try(&.hostname).presence
+          authority = target if Semantics.server_address(target.try(&.hostname))
           authority ||= Semantics.authority(forwarded["host"]?) ||
                         Semantics.authority(first_forwarded(headers["X-Forwarded-Host"]?)) ||
                         Semantics.authority(headers["Host"]?)
@@ -222,19 +225,15 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
             if port = authority.port
               span["server.port"] = port
             end
-          elsif (local = @local) && (address = socket_name(local))
-            span["server.address"] = address
-            span["server.port"] = local.port if local.is_a?(Socket::IPAddress)
+          elsif (local = @local).is_a?(Socket::IPAddress)
+            span["server.address"] = local.address
+            span["server.port"] = local.port
           end
         end
 
         private def record_client_address(span, forwarded, headers)
           for_value = forwarded["for"]? || first_forwarded(headers["X-Forwarded-For"]?)
-          client = if for_value && !for_value.compare("unknown", case_insensitive: true).zero? && !for_value.starts_with?('_')
-                     Semantics.authority(for_value).try(&.hostname) ||
-                       (for_value if Socket::IPAddress.valid?(for_value))
-                   end
-          if address = client || socket_name(@peer)
+          if address = Semantics.forwarded_ip(for_value) || socket_name(@peer)
             span["client.address"] = address
           end
         end
@@ -246,7 +245,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
           else
             request.uri
           end
-        rescue URI::Error | ArgumentError
+        rescue URI::Error | ArgumentError | OverflowError
           nil
         end
 
@@ -395,5 +394,14 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_SERVER") do
         end
       end
     end
+  end
+end
+
+module OpenTelemetry::Instrumentation
+  # Sets the matched route template on the active HTTP server span.
+  def self.http_route=(route : String) : Nil
+    {% if @type.has_constant?(:CrystalHttpServer) %}
+      CrystalHttpServer.route = route
+    {% end %}
   end
 end

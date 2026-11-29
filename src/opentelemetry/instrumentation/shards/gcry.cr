@@ -5,15 +5,15 @@ require "../instrument"
 # durations in nanoseconds, and the current bytes gcry holds mapped from the OS.
 # The span duration is the time to report the sample.
 #
-# Setting OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GCRY at compile time to any
-# value except "0" or "false" omits this instrument.
+# Set OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GCRY to a truthy value at compile
+# time to omit this instrument.
 # OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL sets the period in seconds (default 300).
 struct OpenTelemetry::InstrumentationDocumentation::Gcry
 end
 
 {% skip_file unless flag?(:gc_none) && compare_versions(Crystal::VERSION, "1.21.0") >= 0 %}
 
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GCRY") do
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GCRY") do
   if_defined?(::Gcry::Heap) do
     if_version?(::Gcry, :>=, "0.40.0") do
       # Check the private method before reopening the heap or registering the instrument.
@@ -29,12 +29,20 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GCRY") do
           end
           counters = %w[pause_count total_pause_ns max_pause_ns].all? do |name|
             methods.any? do |method|
-              method.name == name && method.args.empty? && !method.accepts_block? &&
+              method.name == name && method.visibility == :public && method.args.empty? && !method.accepts_block? &&
                 method.return_type.is_a?(Path) && method.return_type.resolve? == UInt64
             end
           end
+          heap = ::Gcry.class.methods.any? do |method|
+            method.name == "default_heap" && method.visibility == :public && method.args.empty? &&
+              !method.accepts_block? && %w[Heap Gcry::Heap ::Gcry::Heap].includes?(method.return_type.stringify)
+          end
+          mapped_bytes = ::Gcry.class.methods.any? do |method|
+            method.name == "os_mapped_bytes" && method.visibility == :public && method.args.empty? &&
+              !method.accepts_block? && method.return_type.is_a?(Path) && method.return_type.resolve? == UInt64
+          end
         %}
-        {% if recorder && counters %}
+        {% if recorder && counters && heap && mapped_bytes %}
           class Gcry::Heap
             @otel_pause_count = Atomic(UInt64).new(0_u64)
             @otel_pause_total_ns = Atomic(UInt64).new(0_u64)

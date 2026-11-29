@@ -11,11 +11,13 @@ license: "Apache 2.0"
 dependencies:
   tracer:
     github: wyhaines/tracer.cr
+    version: ~> 0.3.2
   opentelemetry-api:
     github: wyhaines/opentelemetry-api.cr
     branch: spec-1.0
   defined:
     github: wyhaines/defined.cr
+    version: ~> 0.3.6
 
 development_dependencies:
   opentelemetry-sdk:

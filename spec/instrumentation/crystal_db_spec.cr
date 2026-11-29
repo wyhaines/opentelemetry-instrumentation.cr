@@ -1,5 +1,4 @@
 require "../spec_helper"
-require "sqlite3"
 
 SetupDB = -> do
   DB.open "sqlite3://./data.db" do |database|
@@ -44,7 +43,7 @@ describe DB::Statement, tags: "DB::Statement" do
 
     spans.size.should eq 5
     spans.map(&.trace_id).uniq!.size.should eq 5
-    create = spans.find! { |span| span.name == "CREATE ./data.db" }
+    create = spans.find! { |span| span.name == "CREATE" }
     create.resource.attributes["service.name"]?.try(&.unwrap).should eq "Crystal OTel Instrumentation - DB::Statement"
     attr(create, "db.namespace").should eq "./data.db"
     spans.map { |span| attr(span, "db.query.text") }.should contain("select name, age, timestamp from contacts order by age desc")
@@ -65,7 +64,7 @@ describe DB::Statement, tags: "DB::Statement" do
       child.parent_span_context.span_id.should eq parent.span_id
       attr(child, "db.namespace").should eq "./data.db"
     end
-    create = children.find! { |span| span.name == "CREATE ./data.db" }
+    create = children.find! { |span| span.name == "CREATE" }
     attr(create, "db.query.text").should eq "create table contacts (name text, age integer, timestamp time)"
   end
 
@@ -80,7 +79,7 @@ describe DB::Statement, tags: "DB::Statement" do
 
     spans = exporter.finished_spans.select(&.kind.client?)
     spans.size.should eq 3
-    create = spans.find! { |span| span.name == "CREATE ./data.db" }
+    create = spans.find! { |span| span.name == "CREATE" }
     attr(create, "db.namespace").should eq "./data.db"
     attr(create, "db.system.name").should eq "sqlite"
     attr(create, "db.query.text").should eq "create table contacts (name text, age integer, timestamp time)"
@@ -89,23 +88,38 @@ describe DB::Statement, tags: "DB::Statement" do
   it "records sanitized query text, and never bound values or credentials" do
     exporter = install_db_exporter
 
-    DB.open "sqlite3://./data.db" do |database|
+    uri = URI.parse("sqlite3://spec-user:marker-42@./data.db")
+    uri.password.should eq "marker-42"
+    DB.open uri do |database|
       database.exec "create table contacts (name text, age integer)"
-      database.exec "insert into contacts values (?, ?)", "Bound Secret", 30
-      database.exec "insert into contacts values ('Literal Secret', 31)"
+      database.exec "insert into contacts values (?, ?)", "sample-value-1", 30
+      database.exec "insert into contacts values ('sample-value-2', 31)"
       database.query("select name from contacts where age > 30") { |result_set| result_set.each { result_set.read(String) } }
     end
 
     spans = exporter.finished_spans
     texts = spans.compact_map { |span| attr(span, "db.query.text").as?(String) }
-    texts.join.should_not contain "Bound Secret"
-    texts.join.should_not contain "Literal Secret"
     texts.should contain "insert into contacts values (?, ?)"
     texts.should contain "select name from contacts where age > ?"
     spans.each do |span|
-      attr(span, "db.query_args").should be_nil
-      attr(span, "db.connection_string").should be_nil
+      span.attributes.each do |_, value|
+        ["sample-value-1", "sample-value-2", "marker-42", "spec-user"].each do |sentinel|
+          value.unwrap.inspect.should_not contain sentinel
+        end
+      end
     end
+  end
+
+  it "uses the operation name for a span and falls back to the database system" do
+    exporter = install_db_exporter
+    DB.open "sqlite3::memory:" do |database|
+      database.scalar("select ?", 1).should eq 1
+      database.scalar("WITH x AS (SELECT 2) SELECT * FROM x").should eq 2
+    end
+    spans = exporter.finished_spans.select(&.kind.client?)
+
+    spans.map(&.name).should eq ["SELECT", "sqlite"]
+    attr(spans.last, "db.namespace").should eq ":memory:"
   end
 
   it "marks a failed statement with error.type" do
@@ -114,47 +128,89 @@ describe DB::Statement, tags: "DB::Statement" do
     DB.open "sqlite3://./data.db" do |database|
       database.exec "create table contacts (name text primary key)"
       database.exec "insert into contacts values (?)", "one"
-      expect_raises(SQLite3::Exception) { database.exec "insert into contacts values (?)", "one" }
+      expect_raises(SQLite3::Exception, /sample-value-1/) do
+        database.exec "select json_extract('{}', ?)", "sample-value-1"
+      end
     end
 
     failed = exporter.finished_spans.select { |span| attr(span, "error.type") }
     failed.size.should eq 1
-    failed[0].name.should eq "INSERT ./data.db"
+    failed[0].name.should eq "SELECT"
+    failed[0].events.should be_empty
+    failed[0].status.description.should be_empty
+    failed[0].inspect.should_not contain "sample-value-1"
     attr(failed[0], "error.type").should eq "SQLite3::Exception"
     failed[0].status.code.error?.should be_true
+  end
+
+  it "records errors from the first SQLite query step without recording values" do
+    exporter = install_db_exporter
+    DB.open "sqlite3::memory:" do |database|
+      expect_raises(SQLite3::Exception, /sample-value-2/) do
+        database.scalar "select json_extract('{}', ?)", "sample-value-2"
+      end
+    end
+
+    span = exporter.finished_spans.find!(&.kind.client?)
+    attr(span, "error.type").should eq "SQLite3::Exception"
+    span.status.code.error?.should be_true
+    span.status.description.should be_empty
+    span.events.should be_empty
+    span.inspect.should_not contain "sample-value-2"
+  end
+
+  it "finishes the SQLite query span when a result is closed before stepping" do
+    exporter = install_db_exporter
+    DB.open "sqlite3::memory:" do |database|
+      result = database.query("select 1")
+      exporter.finished_spans.select(&.kind.client?).should be_empty
+      result.close
+    end
+
+    exporter.finished_spans.select(&.kind.client?).map(&.name).should eq ["SELECT"]
   end
 
   it "creates a span for a statement that fails to prepare" do
     exporter = install_db_exporter
 
     DB.open "sqlite3://./data.db" do |database|
-      expect_raises(SQLite3::Exception, /no such table/) { database.query_all "select * from missing_table", as: String }
+      expect_raises(SQLite3::Exception, /marker-42/) { database.query_all "select 1 'sample-value-3' 'marker-42'", as: String }
     end
 
-    span = exporter.finished_spans.find! { |candidate| candidate.name == "SELECT ./data.db" }
+    span = exporter.finished_spans.find! { |candidate| candidate.name == "SELECT" }
     span.kind.client?.should be_true
     attr(span, "error.type").should eq "SQLite3::Exception"
     attr(span, "db.operation.name").should eq "SELECT"
-    attr(span, "db.query.text").should eq "select * from missing_table"
-    span.events.map(&.name).should eq ["exception"]
+    attr(span, "db.query.text").should eq "select ? ? ?"
+    span.events.should be_empty
+    span.status.description.should be_empty
+    span.inspect.should_not contain "sample-value-3"
+    span.inspect.should_not contain "marker-42"
   end
 end
 
 describe OpenTelemetry::Instrumentation::CrystalDB do
   it "replaces literals in query text, and keeps placeholders and identifiers" do
-    sanitize = ->(sql : String, system : String?) { OpenTelemetry::Instrumentation::CrystalDB.sanitize(sql, system) }
-
-    sanitize.call("SELECT * FROM users WHERE email = 'a@b.com' AND id = 42 LIMIT 10", nil)
-      .should eq "SELECT * FROM users WHERE email = ? AND id = ? LIMIT ?"
-    sanitize.call("insert into t2 values ('it''s', -3.5e10, 0xFF, $1, ?, :name)", nil)
-      .should eq "insert into t2 values (?, -?, ?, $1, ?, :name)"
-    sanitize.call(%(SELECT "a" FROM t WHERE x = "secret" AND y = 'it\\'s'), "mysql")
-      .should eq "SELECT ? FROM t WHERE x = ? AND y = ?"
-    sanitize.call(%(SELECT "a" FROM t WHERE x = 'C:\\' AND y = 1), "postgresql")
-      .should eq %(SELECT "a" FROM t WHERE x = ? AND y = ?)
-    sanitize.call("SELECT $$body$$, $tag$more$tag$ FROM t -- note 123\nWHERE a = /* 99 */ 1", "postgresql")
-      .should eq "SELECT ?, ? FROM t \nWHERE a =   ?"
-    sanitize.call("update t set a = 'é' where b = 'unterminated", nil).should eq "update t set a = ? where b = ?"
+    cases = [
+      {nil, "SELECT 'a@b.com', 42, -3.5e10, 0xFF, $1, ?, :name, t2", "SELECT ?, ?, -?, ?, $1, ?, :name, t2"},
+      {nil, "SELECT 'it''s', 'é', 'unterminated", "SELECT ?, ?, ?"},
+      {nil, %q(SELECT 'it\'s sample-value-4'), "SELECT ?"},
+      {"unknown", %q(SELECT 'it\'s sample-value-5'), "SELECT ?"},
+      {"postgresql", %q(SELECT E'O\'Brien sample-value-6', E'a\'b', 'nextvalue'), "SELECT ?, ?, ?"},
+      {"postgresql", %q(SELECT "it's", 'sample-value-7', 'C:\', 1), %q(SELECT "it's", ?, ?, ?)},
+      {"postgresql", "SELECT TRUE, false, NULL, true_value, :false", "SELECT ?, ?, NULL, true_value, :false"},
+      {"postgresql", "SELECT $$body$$, $tag$more$tag$ -- note 123\n/* outer /* inner */ marker-42 */1", "SELECT ?, ? \n ?"},
+      {"postgresql", "SELECT $tag$unterminated", "SELECT ?"},
+      {"postgresql", "SELECT $é$sample-value-9$é$", "SELECT ?"},
+      {"postgresql", %q(SELECT "unterminated), "SELECT ?"},
+      {"sqlite", %q(SELECT "sample-value-10", "a""b"), "SELECT ?, ?"},
+      {"mysql", %q(SELECT "a", `o'clock`, 'it\'s sample-value-5' # sample-value-8), %q(SELECT "a", `o'clock`, ? )},
+      {"mariadb", "SELECT 1 # marker-42\n", "SELECT ? \n"},
+      {"mysql", "SELECT `unterminated", "SELECT ?"},
+    ]
+    cases.each do |system, sql, expected|
+      OpenTelemetry::Instrumentation::CrystalDB.sanitize(sql, system).should eq expected
+    end
   end
 
   it "names the operation only when the leading keyword is unambiguous" do

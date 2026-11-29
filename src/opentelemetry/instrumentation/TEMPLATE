@@ -15,7 +15,8 @@ require "../instrument"
 #
 # - `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_INSTRUMENTATION_NAME`
 #
-#   If set, this will **disable** the instrumentation.
+#   A truthy value disables the instrumentation at compile time. A value is
+#   truthy unless it is unset, empty, `0`, or `false` in any letter case.
 #
 # ## Version Restrictions
 #
@@ -46,45 +47,43 @@ struct OpenTelemetry::InstrumentationDocumentation::InstrumentName
 end
 
 # This allows opt-out of specific instrumentation at compile time, via environment variables.
-# Refer to https://wyhaines.github.io/defined.cr/ for details about all supported check types.
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_INSTRUMENTATION_NAME") do
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_INSTRUMENTATION_NAME") do
   # Next should be one or more checks intended to validate that the class(es) to be instrumented
   # actually exist. It should be possible to require all instrumentation, regardless of whether
   # a given class/package is actually used, as the instrumentation should not attempt to install
   # itself if that installation will fail.
-  if_defined?(Important::Class) do
-    # This exists to record the instrumentation in the OpenTelemetry::Instrumentation::Registry,
-    # which may be used by other code/tools to introspect the installed instrumentation.
-    module OpenTelemetry::Instrumentation
-      class InstrumentName < OpenTelemetry::Instrumentation::Instrument
-      end
-    end
-
+  if_defined?(First::Class::Instrumented) do
     # One or more version checks are useful, to ensure that the instrument will successfully
     # install itself if the required dependencies are present. One can also use this to provide
     # backwards compatible instrumentation, if changes make an older approach obsolete on newer
     # versions of the package.
     if_version?(Crystal, :>=, "1.0.0") do
-      # Do instrumentation, leveraging `trace` where possible to easily wrap methods in
-      # instrumentation, and traditional monkeypatching where this is not possible. The approach
-      # may change if Crystal ever supports a Ruby-like `prepend`.
-      class First::Class::Instrumented
-        trace("method_name") do
-          otel_context = OpenTelemetry::Context.current
-          return previous_def if otel_context.instrumentation_suppressed?
+      # Check every hook's method signature and the instance variables it uses.
+      {% if First::Class::Instrumented.methods.any? { |method| method.name == "method_name" && method.args.empty? && !method.accepts_block? } %}
+        class OpenTelemetry::Instrumentation::InstrumentName < OpenTelemetry::Instrumentation::Instrument
+        end
 
-          OpenTelemetry::Instrumentation::InstrumentName::TRACER.in_span(
-            "Operation", context: otel_context, kind: :client,
-            attributes: {"operation.name" => "method_name"}, record_exception: false
-          ) do |span|
-            previous_def
-          rescue ex
-            span.record_exception(ex)
-            span.error!(ex.message)
-            raise ex
+        # Do instrumentation, leveraging `trace` where possible to easily wrap methods in
+        # instrumentation, and traditional monkeypatching where this is not possible. The approach
+        # may change if Crystal ever supports a Ruby-like `prepend`.
+        class First::Class::Instrumented
+          trace("method_name") do
+            otel_context = OpenTelemetry::Context.current
+            return previous_def if otel_context.instrumentation_suppressed?
+
+            OpenTelemetry::Instrumentation::InstrumentName::TRACER.in_span(
+              "Operation", context: otel_context, kind: :client,
+              attributes: {"operation.name" => "method_name"}, record_exception: false
+            ) do |span|
+              previous_def
+            rescue ex
+              span.record_exception(ex)
+              span.error!(ex.message)
+              raise ex
+            end
           end
         end
-      end
+      {% end %}
     end
   end
 end

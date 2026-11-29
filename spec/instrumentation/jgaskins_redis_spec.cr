@@ -1,33 +1,41 @@
 require "../spec_helper"
+require "../support/redis_fixture"
 
 # Only compiles when jgaskins/redis is the active Redis dependency (see shard.yml).
 if_defined?(Redis::VERSION) do
   if_version?(Redis, :>=, "0.3.1") do
     describe Redis::Client do
-      # This writes to the Redis server on localhost:6379, so it runs only when
-      # SPEC_ENABLE_REDIS is set.
-      if ENV["SPEC_ENABLE_REDIS"]?
-        it "traces commands with values masked" do
-          exporter = OTelHarness.install
-          redis = Redis::Client.new(URI.parse("redis:///3"))
+      it "records connect-time endpoints, tracks SELECT, and traces batches once" do
+        exporter = OTelHarness.install
+        replies = ["+OK\r\n", "+OK\r\n", "+OK\r\n", "-ERR marker-42\r\n", "$-1\r\n",
+                   "+OK\r\n", "$-1\r\n", "+OK\r\n", "+QUEUED\r\n", "*1\r\n+OK\r\n"]
+        with_redis_replies(replies) do |port|
+          redis = Redis::Client.new(URI.parse("redis://:sample-value-1@127.0.0.1:#{port}/2?max_pool_size=1"))
+          redis.run({"SELECT".to_slice, "3".to_slice}).should eq "OK"
+          expect_raises(Redis::Error, /marker-42/) { redis.run({"SELECT", "4"}) }
+          redis.get("item").should be_nil
+          redis.pipeline do |pipeline|
+            pipeline.set("item", "sample-value-2")
+            pipeline.get("item")
+          end.should eq ["OK", nil]
+          redis.multi(&.set("item", "sample-value-3")).should eq ["OK"]
 
-          redis.set "otel:jgaskins", "secret value"
-          redis.get("otel:jgaskins").should eq "secret value"
-          redis.del "otel:jgaskins"
-          expect_raises(Redis::Error) { redis.run({"AUTH", "secret password"}) }
-
-          spans = exporter.finished_spans.select(&.kind.client?).index_by(&.name)
-          attr(spans["SET"], "db.query.text").should eq "SET otel:jgaskins ?"
-          attr(spans["GET"], "db.query.text").should eq "GET otel:jgaskins"
-          attr(spans["GET"], "db.system.name").should eq "redis"
-          attr(spans["GET"], "db.namespace").should eq "3"
-          attr(spans["GET"], "server.address").should eq "localhost"
-          attr(spans["GET"], "server.port").should eq 6379
-          attr(spans["AUTH"], "db.query.text").should eq "AUTH ?"
-          attr(spans["AUTH"], "error.type").should eq "Redis::Error"
+          spans = exporter.finished_spans.select { |span| span.instrumentation_scope.name.ends_with?("::JGaskinsRedis") }
+          spans.map(&.name).should eq %w[PIPELINE SELECT SELECT GET PIPELINE MULTI]
+          spans.all?(&.kind.client?).should be_true
+          spans.each do |span|
+            attr(span, "server.address").should eq "127.0.0.1"
+            attr(span, "server.port").should eq port
+          end
+          attr(spans[3], "db.query.text").should eq "GET item"
+          attr(spans[3], "db.namespace").should eq "3"
+          attr(spans[0], "db.operation.batch.size").should eq 2
+          attr(spans[4], "db.operation.batch.size").should eq 2
+          attr(spans[5], "db.operation.batch.size").should eq 1
+          spans.inspect.should_not contain "sample-value-1"
+          spans.inspect.should_not contain "sample-value-2"
+          spans.inspect.should_not contain "sample-value-3"
         end
-      else
-        pending "SPEC_ENABLE_REDIS is not set: jgaskins Redis specs"
       end
     end
   end

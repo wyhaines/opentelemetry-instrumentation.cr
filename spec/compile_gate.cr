@@ -17,17 +17,27 @@ require "../src/opentelemetry-instrumentation"
 
 # Crystal specializes bodies at call sites. Exercise the normal entry points
 # without relying on optimizer reachability or a running server.
-DB.open("sqlite3://:memory:", &.scalar("select 1"))
+DB.open("sqlite3::memory:", &.scalar("select 1"))
 server = HTTP::Server::RequestProcessor.new(&.response.print("OK"))
 server.process(IO::Memory.new("GET / HTTP/1.0\r\n\r\n"), IO::Memory.new)
 response = IO::Memory.new("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nOK")
 HTTP::Client.new(IO::Stapled.new(response, IO::Memory.new), "example.test").get("/")
 HTTP::WebSocket.new(IO::Memory.new).send("hello")
 Log.info { "hello" }
+OpenTelemetry::Instrumentation.http_route = "/items/:id"
 Log.builder.bind("*", :warn, OpenTelemetry::Instrumentation::LogBackend.new)
 OpenTelemetry::Instrumentation::GC.record_stats
 
 lucky = Lucky::RouteHandler.new
+{% if flag?(:otel_compile_mismatched_target) %}
+  if OpenTelemetry::Instrumentation::Registry.instruments.any? { |instrument| instrument.instrument_name == "Framework::SpiderGazelle" }
+    raise "A mismatched Spider-Gazelle target was registered"
+  end
+  {% framework = OpenTelemetry::Instrumentation.constant(:Framework) %}
+  {% if framework.is_a?(TypeNode) && framework.has_constant?(:SpiderGazelle) %}
+    {% raise "A mismatched Spider-Gazelle target was installed" %}
+  {% end %}
+{% end %}
 spider = ActionController::Router::RouteHandler.new
 spider.add_route("GET", "/", {->(ctx : HTTP::Server::Context, _head : Bool) { ctx }, false})
 kemal = Kemal::RouteHandler.new

@@ -2,6 +2,7 @@ require "tracer"
 require "defined"
 require "opentelemetry-api"
 require "./version"
+require "./configuration"
 
 module OpenTelemetry
   module Instrumentation

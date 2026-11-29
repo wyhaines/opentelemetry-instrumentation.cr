@@ -25,7 +25,7 @@ describe "OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*" do
     http_client_installed?("true").should be_false
   end
 
-  it "keeps the instrument when set to 0 or false" do
-    http_client_installed?("false").should be_true
+  it "keeps the instrument with empty, zero, or case-insensitive false values" do
+    ["", "0", "false", "FALSE"].each { |value| http_client_installed?(value).should be_true }
   end
 end

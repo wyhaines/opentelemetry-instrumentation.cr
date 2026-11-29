@@ -8,7 +8,7 @@ require "../crystal/http_server"
 # ## Configuration
 #
 # - `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_KEMAL` disables the
-#   instrument at compile time when set to a value other than "0" or "false".
+#   instrument at compile time when set to a truthy value.
 #
 # ## Version Restrictions
 #
@@ -22,7 +22,7 @@ require "../crystal/http_server"
 struct OpenTelemetry::InstrumentationDocumentation::Framework::Kemal
 end
 
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_KEMAL") do
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_KEMAL") do
   if_defined?(::Kemal::RouteHandler) do
     if_version?(::Kemal, :>=, "1.9.0") do
       {% if OpenTelemetry::Instrumentation.has_constant?(:CrystalHttpServer) && Kemal.has_constant?(:WebSocket) %}
@@ -53,7 +53,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_KEMAL") do
           class Kemal::RouteHandler
             def add_route({{ registration.args.splat }}, &handler : HTTP::Server::Context -> _)
               instrumented = ->(context : HTTP::Server::Context) do
-                OpenTelemetry::Instrumentation::CrystalHttpServer.route = path
+                OpenTelemetry::Instrumentation.http_route = path
                 handler.call(context)
               end
               previous_def({{ registration.args.map(&.name).splat }}, &instrumented)
@@ -63,7 +63,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_KEMAL") do
           class Kemal::WebSocket
             def call(context : HTTP::Server::Context)
               # The server span finishes as soon as the upgrade is sent.
-              OpenTelemetry::Instrumentation::CrystalHttpServer.route = @path
+              OpenTelemetry::Instrumentation.http_route = @path
               previous_def
             end
           end

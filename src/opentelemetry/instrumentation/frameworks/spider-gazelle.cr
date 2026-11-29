@@ -29,16 +29,22 @@ struct OpenTelemetry::InstrumentationDocumentation::Framework::SpiderGazelle
 end
 
 # This allows opt-out of specific instrumentation at compile time, via environment variables.
-# Refer to https://wyhaines.github.io/defined.cr/ for details about all supported check types.
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_SPIDER_GAZELLE") do
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_SPIDER_GAZELLE") do
   if_defined?(ActionController::Router::RouteHandler) do
     if_version?(ActionController, :>=, "4.7.3") do
-      module OpenTelemetry::Instrumentation::Framework
-        class SpiderGazelle < OpenTelemetry::Instrumentation::Instrument
+      {% begin %}
+      {%
+        registrations = ::ActionController::Router::RouteHandler.methods.select { |method| method.name == "add_route" }
+        registration = registrations.size == 1 && registrations.all? do |method|
+          method.visibility == :public && !method.accepts_block? &&
+            !method.splat_index && method.double_splat.is_a?(Nop) &&
+            method.args.map(&.stringify) == ["method : String", "path : String", "action : Tuple(Action, Bool)"]
         end
-      end
+      %}
+      {% if registration && OpenTelemetry::Instrumentation.has_constant?(:CrystalHttpServer) %}
+        class OpenTelemetry::Instrumentation::Framework::SpiderGazelle < OpenTelemetry::Instrumentation::Instrument
+        end
 
-      {% if OpenTelemetry::Instrumentation.has_constant?(:CrystalHttpServer) %}
         class ActionController::Router::RouteHandler
           trace("add_route") do
             dispatch, head = action
@@ -49,6 +55,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_FRAMEWORK_SPIDER_GAZELLE")
             previous_def(method, path, {instrumented, head})
           end
         end
+      {% end %}
       {% end %}
     end
   end

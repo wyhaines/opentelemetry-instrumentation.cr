@@ -1,5 +1,7 @@
 require "./support/instrumentation_targets"
+require "./support/rethinkdb_compile_fixture"
 require "spec"
+require "sqlite3"
 # Every instrumentation target must be loaded before the instrumentation, and
 # every spec file must require this helper first: `crystal spec` loads spec
 # files in directory order, and an instrument whose target isn't defined yet is

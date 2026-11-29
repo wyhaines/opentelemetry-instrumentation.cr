@@ -103,6 +103,30 @@ describe HTTP::Client, tags: ["HTTP::Client"] do
     spans.map { |span| attr(span, "http.request.method_original") }.should eq ["get", nil, "GET"]
   end
 
+  it "uses default methods when the override has no entries" do
+    ["", " ", " , ,"].each do |value|
+      with_env({"OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS" => value}) do
+        memory_http_client("200 OK").get("/").status_code.should eq 200
+        OpenTelemetry::Instrumentation::HttpSemantics.request_method("GET").should eq "GET"
+        OpenTelemetry::Instrumentation::HttpSemantics.request_method("CUSTOM").should eq "_OTHER"
+      end
+    end
+  end
+
+  it "trims space around known-method override entries" do
+    with_env({"OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS" => " CUSTOM , OTHER"}) do
+      OpenTelemetry::Instrumentation::HttpSemantics.request_method("CUSTOM").should eq "CUSTOM"
+      OpenTelemetry::Instrumentation::HttpSemantics.request_method("OTHER").should eq "OTHER"
+      OpenTelemetry::Instrumentation::HttpSemantics.request_method("GET").should eq "_OTHER"
+    end
+  end
+
+  it "accepts underscores in server host names" do
+    OpenTelemetry::Instrumentation::HttpSemantics.server_address("orders_api").should eq "orders_api"
+    OpenTelemetry::Instrumentation::HttpSemantics.server_address("web_1.internal").should eq "web_1.internal"
+    OpenTelemetry::Instrumentation::HttpSemantics.server_address("bad host").should be_nil
+  end
+
   it "redacts credentials and signed query values and records the actual HTTP version" do
     resource = "http://username:password@example.test:8080/items?q=blue&X-Amz-Signature=one&X-Amz-Credential=two&X-Amz-Security-Token=three&AWSAccessKeyId=four&Signature=five&sig=six&X-Goog-Signature=seven&%73ig=eight&SIG=keep#anchor"
     spans = capture_http_client_spans do
@@ -121,6 +145,33 @@ describe HTTP::Client, tags: ["HTTP::Client"] do
     attr(span, "http.request.header.authorization").should be_nil
     attr(span, "http.response_content_length").should be_nil
     attr(span, "guid").should be_nil
+  end
+
+  it "preserves app propagation headers and removes only stale injected fields on reuse" do
+    request = HTTP::Request.new("GET", "/", HTTP::Headers{"traceparent" => "app-trace", "baggage" => "app=value"})
+    OTelHarness.install_api_only
+    memory_http_client("200 OK").exec(request)
+    request.headers["traceparent"].should eq "app-trace"
+    request.headers["baggage"].should eq "app=value"
+
+    OpenTelemetry::Context.with(OTelHarness.remote_parent) do
+      memory_http_client("200 OK").exec(request)
+      request.headers["traceparent"].should_not eq "app-trace"
+      request.headers["baggage"].should eq "app=value"
+    end
+    memory_http_client("200 OK").exec(request)
+    request.headers.has_key?("traceparent").should be_false
+    request.headers["baggage"].should eq "app=value"
+
+    OpenTelemetry::Context.with(OTelHarness.remote_parent) { memory_http_client("200 OK").exec(request) }
+    request.headers["traceparent"] = "app-updated"
+    memory_http_client("200 OK").exec(request)
+    request.headers["traceparent"].should eq "app-updated"
+
+    OpenTelemetry::Context.with(OTelHarness.remote_parent) { memory_http_client("200 OK").exec(request) }
+    OpenTelemetry::Context.suppress_instrumentation { memory_http_client("200 OK").exec(request) }
+    request.headers.has_key?("traceparent").should be_false
+    request.headers["baggage"].should eq "app=value"
   end
 
   it "bypasses span creation and header injection under suppression" do
@@ -156,4 +207,16 @@ end
 
 private def capture_http_client_spans(&)
   OTelHarness.capture { yield }.select(&.kind.client?)
+end
+
+describe OpenTelemetry::Instrumentation::HttpSemantics do
+  it "rejects invalid ports in URLs and authorities" do
+    semantics = OpenTelemetry::Instrumentation::HttpSemantics
+    ["2147483648", "99999999999999999999", "invalid"].each do |port|
+      semantics.parse_url("http://example.test:#{port}/").should be_nil
+      semantics.authority("example.test:#{port}").should be_nil
+      semantics.forwarded_ip("192.0.2.1:#{port}").should be_nil
+      semantics.forwarded_ip("[2001:db8::1]:#{port}").should be_nil
+    end
+  end
 end

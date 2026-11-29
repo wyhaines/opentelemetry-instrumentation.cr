@@ -36,8 +36,9 @@ module OpenTelemetry::Instrumentation::HttpSemantics
   SENSITIVE_QUERY_KEYS = %w[X-Amz-Signature X-Amz-Credential X-Amz-Security-Token AWSAccessKeyId Signature sig X-Goog-Signature]
 
   def self.request_method(method)
-    known = ENV["OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS"]?.try(&.split(','))
-    (known || KNOWN_METHODS).includes?(method) ? method : "_OTHER"
+    known = ENV["OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS"]?.try(&.split(',').map(&.strip).reject(&.empty?))
+    known = KNOWN_METHODS if !known || known.empty?
+    known.includes?(method) ? method : "_OTHER"
   end
 
   def self.method_name(method)
@@ -51,16 +52,35 @@ module OpenTelemetry::Instrumentation::HttpSemantics
 
   def self.parse_url(value)
     URI.parse(value)
-  rescue URI::Error | ArgumentError
+  rescue URI::Error | ArgumentError | OverflowError
     nil
   end
 
   def self.authority(value)
     return unless value && (uri = parse_url("//#{value}"))
     return if uri.user || uri.password || uri.query || uri.fragment || !uri.path.empty?
-    return unless uri.hostname.presence
+    return unless server_address(uri.hostname)
 
     uri
+  end
+
+  def self.server_address(address : String?) : String?
+    return unless address && address.ascii_only?
+    return address if Socket::IPAddress.valid?(address)
+
+    name = address.rchop('.')
+    return if name.empty? || name.bytesize > 253
+    return if name.includes?('.') && name.matches?(/\A[0-9.]+\z/)
+
+    address if name.split('.').all? { |label| label.matches?(/\A[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\z/i) }
+  end
+
+  def self.forwarded_ip(value : String?) : String?
+    return unless value
+    return value if Socket::IPAddress.valid?(value)
+
+    host = authority(value).try(&.hostname)
+    host if host && Socket::IPAddress.valid?(host)
   end
 
   def self.redact_query(query)
@@ -98,10 +118,25 @@ module OpenTelemetry::Instrumentation::HttpSemantics
     span.error!(exception.message)
   end
 
-  def self.inject(headers, context)
-    prop = OpenTelemetry.propagator
-    prop.fields.each { |field| headers.delete(field) }
-    prop.inject(headers, context)
+  def self.inject(request : HTTP::Request, context : OpenTelemetry::Context?)
+    return unless context || request.otel_injected_headers
+
+    scratch = HTTP::Headers.new
+    if context
+      begin
+        OpenTelemetry.propagator.inject(scratch, context)
+      rescue ex
+        OpenTelemetry.handle_error(ex, "Could not inject HTTP propagation headers")
+      end
+    end
+    headers = request.headers
+    request.otel_injected_headers.try &.each do |field, values|
+      if !scratch.has_key?(field) && headers.get?(field) == values
+        headers.delete(field)
+      end
+    end
+    scratch.each { |field, values| headers[field] = values.dup }
+    request.otel_injected_headers = scratch.empty? ? nil : scratch
   rescue ex
     OpenTelemetry.handle_error(ex, "Could not inject HTTP propagation headers")
   end
@@ -134,13 +169,7 @@ module OpenTelemetry::Instrumentation::HttpSemantics
     end
 
     def self.trace(tracer, original_method, address, port, uri, context, &)
-      method = HttpSemantics.request_method(original_method)
-      attrs = OpenTelemetry::Attributes.build do |attributes|
-        HttpSemantics.record_method(attributes, method, original_method)
-        attributes["server.address"] = address if address
-        attributes["server.port"] = port
-        attributes["url.full"] = HttpSemantics.redact_url(uri) if uri
-      end
+      method, attrs = request_attributes(original_method, address, port, uri)
       tracer.in_span(HttpSemantics.method_name(method), kind: :client, context: context, attributes: attrs, record_exception: false) do |span|
         fiber = Fiber.current
         previous_exchange = fiber.otel_http_client_exchange
@@ -158,6 +187,22 @@ module OpenTelemetry::Instrumentation::HttpSemantics
           fiber.otel_http_client_exchange = previous_exchange
         end
       end
+    end
+
+    private def self.request_attributes(original_method, address, port, uri)
+      method = HttpSemantics.request_method(original_method)
+      attrs = OpenTelemetry::Attributes.build do |attributes|
+        HttpSemantics.record_method(attributes, method, original_method)
+        if name = HttpSemantics.server_address(address)
+          attributes["server.address"] = name
+        end
+        attributes["server.port"] = port if port
+        attributes["url.full"] = HttpSemantics.redact_url(uri) if uri
+      end
+      {method, attrs}
+    rescue ex
+      OpenTelemetry.handle_error(ex, "Could not compute HTTP client request attributes")
+      {"_OTHER", OpenTelemetry::Attributes::EMPTY}
     end
 
     def attach_input(io)
@@ -185,6 +230,13 @@ module OpenTelemetry::Instrumentation::HttpSemantics
         end
       end
     end
+  end
+end
+
+if_defined?(::HTTP::Request) do
+  class HTTP::Request
+    # :nodoc:
+    property otel_injected_headers : HTTP::Headers?
   end
 end
 
@@ -218,8 +270,7 @@ module OpenTelemetry::Instrumentation::HttpSemantics
 end
 
 # This allows opt-out of specific instrumentation at compile time, via environment variables.
-# Refer to https://wyhaines.github.io/defined.cr/ for details about all supported check types.
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
   if_defined?(::HTTP::Client) do
     # This exists to record the instrumentation in the OpenTelemetry::Instrumentation::Registry,
     # which may be used by other code/tools to introspect the installed instrumentation.
@@ -275,7 +326,12 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
           input = if @io || !@reconnect
                     previous_def
                   else
-                    attrs = {"server.address" => URI.unwrap_ipv6(@host), "server.port" => @port}
+                    attrs = OpenTelemetry::Attributes.build do |attributes|
+                      if address = OpenTelemetry::Instrumentation::HttpSemantics.server_address(URI.unwrap_ipv6(@host))
+                        attributes["server.address"] = address
+                      end
+                      attributes["server.port"] = @port
+                    end
                     OpenTelemetry::Instrumentation::CrystalHttpClient::TRACER.in_span("HTTP::Client Connect", kind: :client, context: context, attributes: attrs) do
                       {% unless flag?(:without_openssl) %}
                         fiber = Fiber.current
@@ -298,26 +354,46 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
 
         def_around_exec do |request|
           context = OpenTelemetry::Context.current
-          next yield request if context.instrumentation_suppressed?
-
           semantics = OpenTelemetry::Instrumentation::HttpSemantics
-          scheme = @tls ? "https" : "http"
-          target = semantics.parse_url(request.resource)
-          authority = semantics.authority(request.headers["Host"]?)
-          uri = @otel_http_original_uri || (target if target.try(&.host).presence && target.try(&.scheme).presence)
-          address = uri.try(&.hostname).presence || authority.try(&.hostname) || URI.unwrap_ipv6(@host).presence
-          port = uri.try(&.port) || authority.try(&.port) || (uri ? (uri.scheme == "https" ? 443 : 80) : @port)
-          if !uri && address && target
-            uri = URI.new(scheme: scheme, host: address, port: port == (scheme == "https" ? 443 : 80) ? nil : port,
-              path: target.path, query: target.query, fragment: target.fragment)
+          if context.instrumentation_suppressed?
+            semantics.inject(request, nil)
+            next yield request
           end
+
+          address, port, uri = otel_request_endpoint(request, semantics)
 
           tracer = OpenTelemetry::Instrumentation::CrystalHttpClient::TRACER
           OpenTelemetry::Instrumentation::HttpSemantics::ClientExchange.trace(tracer, request.method, address, port, uri, context) do |exchange|
             exchange.client_id = object_id
-            semantics.inject(request.headers, OpenTelemetry::Context.current)
+            semantics.inject(request, OpenTelemetry::Context.current)
             yield request
           end
+        end
+
+        private def otel_request_endpoint(request, semantics)
+          target = semantics.parse_url(request.resource)
+          if uri = @otel_http_original_uri || (target if target.try(&.host).presence && target.try(&.scheme).presence)
+            address = semantics.server_address(uri.hostname)
+            port = uri.port || URI.default_port(uri.scheme.to_s)
+            return {address, port, uri}
+          end
+
+          address, port = otel_request_origin(request, semantics)
+          if address && target
+            scheme = @tls ? "https" : "http"
+            uri = URI.new(scheme: scheme, host: address, port: port == URI.default_port(scheme) ? nil : port,
+              path: target.path, query: target.query, fragment: target.fragment)
+          end
+          {address, port, uri}
+        rescue ex
+          OpenTelemetry.handle_error(ex, "Could not read the HTTP client request target")
+          {nil, nil, nil}
+        end
+
+        private def otel_request_origin(request, semantics)
+          authority = semantics.authority(request.headers["Host"]?)
+          address = authority.try(&.hostname) || semantics.server_address(URI.unwrap_ipv6(@host))
+          {address, authority.try(&.port) || @port}
         end
       end
     end

@@ -9,8 +9,8 @@ module LuckyRouter
       @routes[{method, path}] = payload
     end
 
-    def match(method : String, path : String) : Match(T)?
-      if payload = @routes[{method, path.sub(/\/\d+$/, "/:id")}]?
+    def match(method : String, path_to_match : String) : Match(T)?
+      if payload = @routes[{method, path_to_match.sub(/\/\d+$/, "/:id")}]?
         Match(T).new(payload)
       end
     end

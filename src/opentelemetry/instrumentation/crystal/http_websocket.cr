@@ -1,4 +1,5 @@
 require "../instrument"
+require "../configuration"
 require "./http_client"
 
 # # OpenTelemetry::Instrumentation::CrystalHttpWebSocket
@@ -38,7 +39,7 @@ require "./http_client"
 struct OpenTelemetry::InstrumentationDocumentation::CrystalHttpWebSocket
 end
 
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
   if_defined?(::HTTP::WebSocket) do
     # :nodoc:
     module OpenTelemetry::Instrumentation
@@ -74,15 +75,15 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
 
           attrs = OpenTelemetry::Attributes.build do |attributes|
             if message
-              attributes["websocket.message.size"] = message.is_a?(String) ? message.bytesize : message.size
-              if ENV.has_key?("OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES")
-                attributes["websocket.message.payload"] = binary ? "[BINARY DATA]" : message.to_s
+              attributes["crystal.websocket.message.size"] = message.is_a?(String) ? message.bytesize : message.size
+              if OpenTelemetry::Instrumentation.flag_enabled?(ENV["OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES"]?)
+                attributes["crystal.websocket.message.payload"] = binary ? "[BINARY DATA]" : message.to_s
               end
             end
             if code = close_code
-              attributes["websocket.close.code"] = code.to_i
+              attributes["crystal.websocket.close.code"] = code.to_i
             end
-            attributes["websocket.message.binary"] = is_binary unless is_binary.nil?
+            attributes["crystal.websocket.message.binary"] = is_binary unless is_binary.nil?
           end
           TRACER.in_span(name, context: context, attributes: attrs, record_exception: false) do |span|
             yield
@@ -108,7 +109,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
           exchange = Fiber.current.otel_websocket_handshake
           if !OpenTelemetry::Context.current.instrumentation_suppressed? && exchange && exchange.input.nil? && method == "GET" && headers.has_key?("Sec-WebSocket-Key")
             exchange.attach_input(io)
-            OpenTelemetry::Instrumentation::HttpSemantics.inject(headers, OpenTelemetry::Context.current)
+            OpenTelemetry::Instrumentation::HttpSemantics.inject(self, OpenTelemetry::Context.current)
           end
           previous_def
         end

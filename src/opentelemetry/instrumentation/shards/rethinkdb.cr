@@ -31,58 +31,86 @@ struct OpenTelemetry::InstrumentationDocumentation::RethinkDB
 end
 
 # This allows opt-out of specific instrumentation at compile time, via environment variables.
-# Refer to https://wyhaines.github.io/defined.cr/ for details about all supported check types.
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_RETHINKDB") do
-  if_defined?(RethinkDB::Connection) do
-    module OpenTelemetry::Instrumentation
-      class RethinkDB < OpenTelemetry::Instrumentation::Instrument
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_RETHINKDB") do
+  if_defined?(RethinkDB::Connection::ResponseStream) do
+    {% begin %}
+    {%
+      connection = ::RethinkDB::Connection
+      stream = ::RethinkDB::Connection::ResponseStream
+      connection_hooks = [
+        {"connect", [] of String}, {"authorise", ["user : String", "password : String"]},
+      ].all? do |hook|
+        methods = connection.methods.select { |method| method.name == hook[0] }
+        methods.size == 1 && methods.all? do |method|
+          method.visibility == :private && !method.accepts_block? && !method.splat_index && method.double_splat.is_a?(Nop) &&
+            method.args.map(&.stringify) == hook[1]
+        end
       end
-    end
-
-    module RethinkDB
-      class Connection
-        trace("connect") do
+      endpoint = %w[db host port].all? do |name|
+        connection.methods.any? { |method| method.name == name && method.visibility == :public && method.args.empty? && !method.accepts_block? }
+      end
+      stream_hooks = [{"query_term", ["term"]}, {"query_continue", [] of String}].all? do |hook|
+        methods = stream.methods.select { |method| method.name == hook[0] }
+        methods.size == 1 && methods.all? do |method|
+          method.visibility == :public && !method.accepts_block? && !method.splat_index && method.double_splat.is_a?(Nop) &&
+            method.args.map(&.stringify) == hook[1]
+        end
+      end
+      stream_connection = stream.methods.any? do |method|
+        method.name == "initialize" && method.args.first && method.args.first.stringify == "conn : Connection" &&
+          method.body.stringify =~ /@conn = conn/
+      end
+    %}
+    {% if connection_hooks && endpoint && stream_hooks && stream_connection %}
+      class OpenTelemetry::Instrumentation::RethinkDB < OpenTelemetry::Instrumentation::Instrument
+        # :nodoc:
+        def self.trace_connection(connection, name, &)
           context = OpenTelemetry::Context.current
-          return previous_def if context.instrumentation_suppressed?
+          return yield if context.instrumentation_suppressed?
 
-          attrs = {"user" => user, "db" => db, "host" => host, "port" => port}
-          OpenTelemetry::Instrumentation::RethinkDB::TRACER.in_span("RethinkDB Connect", kind: :client, context: context, attributes: attrs) do
-            previous_def
+          attributes = endpoint_attributes(connection)
+          TRACER.in_span(name, kind: :client, context: context, attributes: attributes, record_exception: false) do |span|
+            yield
+          rescue error
+            span["error.type"] = error.class.name
+            span.error!
+            raise error
           end
         end
 
-        trace("authorise") do
-          context = OpenTelemetry::Context.current
-          return previous_def if context.instrumentation_suppressed?
-
-          attrs = {"user" => user, "db" => db, "host" => host, "port" => port}
-          OpenTelemetry::Instrumentation::RethinkDB::TRACER.in_span("RethinkDB Authorise", kind: :client, context: context, attributes: attrs) do
-            previous_def
+        private def self.endpoint_attributes(connection)
+          OpenTelemetry::Attributes.build do |attributes|
+            attributes["db.system.name"] = "rethinkdb"
+            connection.db.try { |value| attributes["db.namespace"] = value }
+            connection.host.try { |value| attributes["server.address"] = value }
+            connection.port.try { |value| attributes["server.port"] = value }
           end
+        rescue ex
+          OpenTelemetry.handle_error(ex, "Could not read the RethinkDB endpoint")
+          OpenTelemetry::Attributes::EMPTY
+        end
+      end
+
+      class RethinkDB::Connection
+        trace("connect") do
+          OpenTelemetry::Instrumentation::RethinkDB.trace_connection(self, "RethinkDB Connect") { previous_def }
+        end
+
+        trace("authorise") do
+          OpenTelemetry::Instrumentation::RethinkDB.trace_connection(self, "RethinkDB Authorise") { previous_def }
         end
 
         struct ResponseStream
           trace("query_term") do
-            context = OpenTelemetry::Context.current
-            return previous_def if context.instrumentation_suppressed?
-
-            attrs = {"user" => @conn.user, "db" => @conn.db, "host" => @conn.host, "port" => @conn.port}
-            OpenTelemetry::Instrumentation::RethinkDB::TRACER.in_span("RethinkDB Query", kind: :client, context: context, attributes: attrs) do
-              previous_def
-            end
+            OpenTelemetry::Instrumentation::RethinkDB.trace_connection(@conn, "RethinkDB Query") { previous_def }
           end
 
           trace("query_continue") do
-            context = OpenTelemetry::Context.current
-            return previous_def if context.instrumentation_suppressed?
-
-            attrs = {"user" => @conn.user, "db" => @conn.db, "host" => @conn.host, "port" => @conn.port}
-            OpenTelemetry::Instrumentation::RethinkDB::TRACER.in_span("RethinkDB Query Continue", kind: :client, context: context, attributes: attrs) do
-              previous_def
-            end
+            OpenTelemetry::Instrumentation::RethinkDB.trace_connection(@conn, "RethinkDB Query Continue") { previous_def }
           end
         end
       end
-    end
+    {% end %}
+    {% end %}
   end
 end

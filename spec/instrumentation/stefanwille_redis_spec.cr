@@ -34,14 +34,7 @@ if_defined?(Redis::Strategy::SingleStatement) do
   # These specs flush and rewrite the Redis server on localhost:6379, so they
   # run only when SPEC_ENABLE_REDIS is set. Never point them at a Redis that
   # holds data you want to keep.
-  redis_is_running = false
-  if ENV["SPEC_ENABLE_REDIS"]?
-    begin
-      Redis.new
-      redis_is_running = true
-    rescue
-    end
-  end
+  redis_is_running = !!ENV["SPEC_ENABLE_REDIS"]?
 
   describe Redis do
     exporter = nil
@@ -1748,14 +1741,9 @@ if_defined?(Redis::Strategy::SingleStatement) do
               futures[0].value.should eq("new value")
 
               spans = exporter.not_nil!.finished_spans
-              producers = spans.select(&.kind.producer?)
-              consumers = spans.select(&.kind.consumer?)
-              producers.map(&.name).should eq ["SET", "GET"]
-              attr(producers.first, "db.query.text").should eq "SET #{[namespace, "foo"].compact.join("::")} ?"
-              consumers.map(&.name).should eq ["Redis::Future#value=", "Redis::Future#value="]
-              consumers.map(&.parent_span_context.span_id).should eq producers.map(&.span_id)
-              # Results are not recorded.
-              consumers.each { |span| attr(span, "db.redis.future.value").should be_nil }
+              spans.map(&.name).should eq ["PIPELINE"]
+              spans.first.kind.client?.should be_true
+              attr(spans.first, "db.operation.batch.size").should eq 2
             end
           else
             pending ":redis is not running: executes the commands in the block and returns the results"

@@ -64,7 +64,7 @@ require "../instrument"
 struct OpenTelemetry::InstrumentationDocumentation::CrystalGC
 end
 
-unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GC") do
+OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GC") do
   module OpenTelemetry::Instrumentation
     class GC < OpenTelemetry::Instrumentation::Instrument
       # Records a span with the current GC statistics.
@@ -72,7 +72,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GC") do
         return if OpenTelemetry::Context.current.instrumentation_suppressed?
 
         TRACER.in_span("GC Stats", context: OpenTelemetry::Context.root) do |span|
-          if ENV["OTEL_CRYSTAL_GC_SIMPLE_STATS"]?
+          if OpenTelemetry::Instrumentation.flag_enabled?(ENV["OTEL_CRYSTAL_GC_SIMPLE_STATS"]?)
             stats = ::GC.stats
             span["gc.bytes_since_gc"] = stats.bytes_since_gc
             span["gc.free_bytes"] = stats.free_bytes

@@ -1,7 +1,7 @@
 # Minimal signatures exercised by the compile gate.
 module RethinkDB
   class Connection
-    getter user = "spec"
+    getter user = "sample-value-1"
     getter db = "spec"
     getter host = "example.test"
     getter port = 28015
@@ -22,6 +22,7 @@ module RethinkDB
       end
 
       def query_term(term)
+        raise ArgumentError.new("marker-42") if term == "fail"
         term
       end
 

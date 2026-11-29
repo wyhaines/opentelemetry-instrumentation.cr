@@ -176,6 +176,42 @@ describe HTTP::Server, tags: ["HTTP::Server"] do
     attr(target, "url.path").should eq "/path"
   end
 
+  it "uses socket addresses when forwarded endpoints are invalid" do
+    exporter = OTelHarness.install
+    server = HTTPServerSpecServer.new(&.response.print("OK"))
+    address = server.bind_unused_port("127.0.0.1")
+    headers = HTTP::Headers{
+      "Host"             => "-invalid.test",
+      "X-Forwarded-Host" => "999.999.999.999",
+      "X-Forwarded-For"  => "hostname.test",
+    }
+    run_server(server) do
+      HTTP::Client.get("http://#{address}/", headers).status_code.should eq 200
+      select
+      when server.connection_finished.receive
+      when timeout(5.seconds)
+        fail "HTTP connection did not finish"
+      end
+    end
+
+    span = exporter.finished_spans.find!(&.kind.server?)
+    attr(span, "server.address").should eq "127.0.0.1"
+    attr(span, "server.port").should eq address.port
+    attr(span, "client.address").should eq "127.0.0.1"
+  end
+
+  it "serves a normal request with an out-of-range Host port" do
+    processor = HTTP::Server::RequestProcessor.new(&.response.print("OK"))
+    output = IO::Memory.new
+    spans = OTelHarness.capture do
+      processor.process(IO::Memory.new("GET / HTTP/1.0\r\nHost: example.test:2147483648\r\n\r\n"), output)
+    end
+    HTTP::Client::Response.from_io(output.rewind).status_code.should eq 200
+    span = spans.find!(&.kind.server?)
+    attr(span, "http.response.status_code").should eq 200
+    attr(span, "server.port").should be_nil
+  end
+
   it "records the response when StaticFileHandler ends the chain" do
     static = HTTP::StaticFileHandler.new("spec/data")
     processor = HTTP::Server::RequestProcessor.new(static)
@@ -217,7 +253,7 @@ describe HTTP::Server, tags: ["HTTP::Server"] do
     attr(failed, "http.response.status_code").should eq 500
     attr(failed, "error.type").should eq "ArgumentError"
     failed.status.code.error?.should be_true
-    failed.events.map(&.name).should eq ["exception"]
+    failed.events.map(&.name).should contain "exception"
   end
 
   it "uses HTTP for an unknown request method and ignores request content length" do

@@ -24,7 +24,7 @@ This package provides both the base functionality needed to build instrumentatio
 require "opentelemetry-instrumentation"
 ```
 
-Requiring the library installs every instrument whose target is loaded. Each instrument checks that its target class or shard is defined, and that its version is compatible, before it installs.
+Requiring the library installs instruments whose targets are loaded and have compatible versions and method signatures.
 
 **Require it after everything it should instrument.** An instrument whose target isn't defined yet when it loads is skipped, and is not revisited. Some frameworks (such as [Lucky](https://luckyframework.org/)) load code in an order that defeats this. To see which instruments were installed, check `OpenTelemetry::Instrumentation::Registry.instruments`:
 
@@ -41,20 +41,21 @@ require "db"
 require "opentelemetry-instrumentation/src/opentelemetry/instrumentation/crystal/db"
 ```
 
-Call `OpenTelemetry.provider.shutdown` before the program exits, so that spans still waiting to be exported are sent.
+The SDK shuts down at exit by default. Call `OpenTelemetry::SDK.shutdown` when the application needs to shut it down explicitly.
 
 ## What Is Recorded
 
 Spans use the OpenTelemetry semantic conventions where they apply. The instrumentation avoids recording data values:
 
-- **DB:** `db.query.text` has string and numeric literals replaced by `?`. Bound parameter values and connection URIs are never recorded.
-- **Redis:** `db.query.text` keeps the command and its first argument (usually the key), and replaces the other arguments with `?`. The arguments of `AUTH`, `HELLO`, and `MIGRATE` are all masked.
-- **HTTP** request spans use the stable OpenTelemetry HTTP attributes. Server spans use the method and matched route template when available, and client spans use the method. Frameworks can pass the matched template to `OpenTelemetry::Instrumentation::CrystalHttpServer.route = template` during dispatch. The default known methods can be replaced with `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS`, a comma-separated, case-sensitive list.
+- **DB** spans use the operation name, such as `SELECT`, or the database system when the operation is unknown. The instrument masks literals in `db.query.text` even for parameterized SQL as a privacy precaution that departs from the semantic conventions' recommendation. Bound values and connection URIs are excluded. Errors set the span status and `error.type`, while exception messages and backtraces stay out of the span.
+- **Redis** records the command and usually its first argument, which is typically a key. It masks all arguments of `AUTH`, `ECHO`, `EVAL`, `EVAL_RO`, `HELLO`, `MIGRATE`, and `PING`. Pipelines and transactions record one client span per batch with the operation count.
+- **HTTP** server spans use the method and matched route template when available. Frameworks can set `OpenTelemetry::Instrumentation.http_route = template` during dispatch. The setter is safe to call with the server instrument disabled. Client spans use the method. Set `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS` to a comma-separated, case-sensitive list to replace the default methods. Entries are trimmed, and a list with no entries uses the defaults.
 - **HTTP** server spans record the path, query, and user agent when available. Client spans record the absolute URL with credentials redacted. Both scrub known sensitive query parameters. HTTP body data and generic request and response headers are excluded. Client spans include synchronous streamed response handling and end when the request call returns or raises.
-- **WebSocket** upgrades produce HTTP spans. Message callbacks and send operations produce internal spans with message metadata. Text payloads require `OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES`.
-- **Kemal** (1.9 and later) adds the matched HTTP or WebSocket route template to the HTTP server span when the route is dispatched.
+- **WebSocket** upgrades produce HTTP spans. Message callbacks and send operations produce internal spans with `crystal.websocket.*` attributes. Text payloads require `OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES`.
+- **Log** events record severity, source, message, and the exception type when present. Entry metadata and fiber-local log context require `OTEL_CRYSTAL_LOG_CAPTURE_METADATA`.
+- **Kemal** (1.9 and later) adds the matched HTTP or WebSocket route template to the HTTP server span during dispatch.
 
-Each instrument can be turned off with its `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*` environment variable; see the generated docs.
+This shard's switches are enabled by any value except an empty string, `0`, or `false` in any letter case. Unset switches are off. The `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*` switches are read at compile time. The Log and WebSocket capture switches and `OTEL_CRYSTAL_GC_SIMPLE_STATS` are read at runtime.
 
 ### gcry process GC
 
@@ -81,7 +82,7 @@ shards install
 crystal spec
 ```
 
-The Redis specs flush the Redis server on `localhost:6379`, so they only run when `SPEC_ENABLE_REDIS` is set. Point them at a throwaway server, never at one with data you want to keep.
+The Redis instrumentation specs use a loopback fixture on an ephemeral port. The stefanwille upstream suite runs when `SPEC_ENABLE_REDIS` is set and flushes the Redis server on `localhost:6379`. Run that suite in an isolated environment with a throwaway server.
 
 ## Contributing
 

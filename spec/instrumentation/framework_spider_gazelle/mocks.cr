@@ -8,9 +8,15 @@ class ActionController
     class RouteHandler
       @actions = {} of Tuple(String, String) => Tuple(Action, Bool)
 
-      def add_route(method : String, path : String, action : Tuple(Action, Bool))
-        @actions[{method, path}] = action
-      end
+      {% if flag?(:otel_compile_mismatched_target) %}
+        def add_route(method : String, path : String, handler : Tuple(Action, Bool))
+          @actions[{method, path}] = handler
+        end
+      {% else %}
+        def add_route(method : String, path : String, action : Tuple(Action, Bool))
+          @actions[{method, path}] = action
+        end
+      {% end %}
 
       def call(context)
         method = context.request.method

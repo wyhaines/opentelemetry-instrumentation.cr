@@ -1,12 +1,18 @@
 require "opentelemetry-api"
 require "log"
 require "log/backend"
+require "../opentelemetry/instrumentation/configuration"
+
+class Fiber
+  # :nodoc:
+  property otel_recorded_log_entry : ::Log::Entry?
+end
 
 # # OpenTelemetry::Instrumentation::LogBackend
 #
 # Provides a simple implementation of `Log::Backend`.
 #
-# If a `Log` call takes place within a span, the log and its context are added as an event.
+# If a `Log` call takes place within a span, the log is added as an event. Metadata and context require opt-in.
 #
 # ```
 # require "opentelemetry-instrumentation/log_backend"
@@ -18,17 +24,16 @@ class OpenTelemetry::Instrumentation::LogBackend < ::Log::Backend
   end
 
   def self.apply_log_entry(entry, event)
-    entry.context.each { |key, value| event[key.to_s] = metadata_value(value) }
-    entry.data.each { |key, value| event[key.to_s] = metadata_value(value) }
-    event["message"] = String.build { |io| ::Log::ShortFormat.format(entry, io) }
-    if exception = entry.exception
-      event["exception"] = exception.to_s
-      if backtrace = exception.backtrace?.try(&.join('\n'))
-        event["backtrace"] = backtrace
-      end
+    if OpenTelemetry::Instrumentation.flag_enabled?(ENV["OTEL_CRYSTAL_LOG_CAPTURE_METADATA"]?)
+      entry.context.each { |key, value| event[key.to_s] = metadata_value(value) }
+      entry.data.each { |key, value| event[key.to_s] = metadata_value(value) }
     end
-    event["source"] = entry.source if !entry.source.empty?
-    event["timestamp"] = entry.timestamp.to_s
+    event["severity"] = entry.severity.label
+    event["source"] = entry.source
+    event["message"] = entry.message
+    if exception = entry.exception
+      event["exception.type"] = exception.class.name
+    end
   end
 
   private def self.metadata_value(value : ::Log::Metadata::Value) : OpenTelemetry::AnyValue
@@ -55,17 +60,9 @@ class OpenTelemetry::Instrumentation::LogBackend < ::Log::Backend
     nil
   end
 
-  def self.record_result(span, emitter, result, *, exception)
-    return result if result.nil? && exception.nil?
-
-    entry = result.is_a?(::Log::Entry) ? result : emitter.emit(result.to_s)
-    record_entry(span, entry)
-    entry
-  end
-
   def self.record_entry(span, entry) : Nil
     OpenTelemetry::Context.suppress_instrumentation do
-      span.add_event("Log.#{entry.severity.label}#{" - #{entry.source}" unless entry.source.empty?}") do |event|
+      span.add_event("Log.#{entry.severity.label}#{" - #{entry.source}" unless entry.source.empty?}", timestamp: entry.timestamp) do |event|
         apply_log_entry(entry, event)
       end
     end
@@ -80,6 +77,8 @@ class OpenTelemetry::Instrumentation::LogBackend < ::Log::Backend
   end
 
   def write(entry : ::Log::Entry) : Nil
+    return if Fiber.current.otel_recorded_log_entry == entry
+
     if span = self.class.recording_span
       self.class.record_entry(span, entry)
     end
