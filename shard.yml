@@ -1,5 +1,5 @@
 name: opentelemetry-instrumentation
-version: 0.6.0
+version: 1.0.0
 
 authors:
   - Kirk Haines <wyhaines@gmail.com>
@@ -14,7 +14,7 @@ dependencies:
     version: ~> 1.0
   opentelemetry-api:
     github: wyhaines/opentelemetry-api.cr
-    branch: spec-1.0
+    version: ~> 1.0
   defined:
     github: wyhaines/defined.cr
     version: ~> 0.3.6
@@ -22,7 +22,7 @@ dependencies:
 development_dependencies:
   opentelemetry-sdk:
     github: wyhaines/opentelemetry-sdk.cr
-    branch: spec-1.0
+    version: ~> 1.0
   ameba:
     github: crystal-ameba/ameba
     version: ~> 1.7
