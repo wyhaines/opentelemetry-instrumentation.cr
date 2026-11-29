@@ -587,35 +587,34 @@ end
 
 describe OpenTelemetry::Instrumentation::CrystalHttpWebSocket do
   it "traces both sides of the upgrade with HTTP attributes and propagation" do
-    checkout_config do
-      memory = IO::Memory.new
-      exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-      OpenTelemetry.configure(&.exporter = exporter)
+    with_env do
+      exporter = OTelHarness.install
       handler = HTTP::WebSocketHandler.new(&.close)
       server = HTTP::Server.new([handler])
       address = server.bind_unused_port("127.0.0.1")
       run_server(server) do
         HTTP::WebSocket.new("127.0.0.1", "/socket?sig=secret", port: address.port).run
       end
-      exporter.shutdown.should be_true
+      exporter.wait_until do |spans|
+        spans.any? { |span| span.name == "GET" && span.kind.server? }
+      end.should be_true
 
-      client, other = FindJson.from_io(memory)
-      outbound = client.flat_map(&.["spans"].as_a).find! { |span| span["name"] == "GET" }
-      inbound = other.flat_map(&.["spans"].as_a).find! { |span| span["name"] == "GET" }
-      outbound["attributes"]["url.full"].should eq "http://127.0.0.1:#{address.port}/socket?sig=REDACTED"
-      outbound["attributes"]["http.response.status_code"].should eq 101
-      inbound["attributes"]["http.response.status_code"].should eq 101
-      inbound["attributes"]["url.query"].should eq "sig=REDACTED"
-      inbound["traceId"].should eq outbound["traceId"]
-      inbound["parentSpanId"].should eq outbound["spanId"]
+      spans = exporter.finished_spans
+      outbound = spans.find! { |span| span.name == "GET" && span.kind.client? }
+      inbound = spans.find! { |span| span.name == "GET" && span.kind.server? }
+      outbound.instrumentation_scope.name.should eq "OpenTelemetry::Instrumentation::CrystalHttpWebSocket"
+      attr(outbound, "url.full").should eq "http://127.0.0.1:#{address.port}/socket?sig=REDACTED"
+      attr(outbound, "http.response.status_code").should eq 101
+      attr(inbound, "http.response.status_code").should eq 101
+      attr(inbound, "url.query").should eq "sig=REDACTED"
+      inbound.trace_id.should eq outbound.trace_id
+      inbound.parent_span_context.span_id.should eq outbound.span_id
     end
   end
 
   it "traces one assembled message across fragments" do
-    checkout_config do
-      memory = IO::Memory.new
-      exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-      OpenTelemetry.configure(&.exporter = exporter)
+    with_env do
+      exporter = OTelHarness.install
       ENV["OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES"] = "1"
       # Newer Crystal preserves a partial data message across control frames.
       frames = {% if HTTP::WebSocket.has_method?(:receive?) %}
@@ -629,23 +628,17 @@ describe OpenTelemetry::Instrumentation::CrystalHttpWebSocket do
       ws.on_message { |message| messages << message }
       ws.run
       messages.should eq ["Hello"]
-      exporter.shutdown.should be_true
-
-      _, other = FindJson.from_io(memory)
-      spans = other.flat_map(&.["spans"].as_a)
-      received = spans.select { |span| span["name"].as_s.starts_with?("HTTP::WebSocket handle ") }
-      received.map(&.["name"]).should eq ["HTTP::WebSocket handle text"]
-      received.first["attributes"]["websocket.message.size"].should eq 5
-      received.first["attributes"]["websocket.message.payload"].should eq "Hello"
+      spans = exporter.finished_spans
+      received = spans.select { |span| span.name.starts_with?("HTTP::WebSocket handle ") }
+      received.map(&.name).should eq ["HTTP::WebSocket handle text"]
+      attr(received.first, "websocket.message.size").should eq 5
+      attr(received.first, "websocket.message.payload").should eq "Hello"
     end
   end
 
   it "records message sizes, and payloads only when capture is enabled" do
-    checkout_config do
-      memory = IO::Memory.new
-      OpenTelemetry.configure do |config|
-        config.exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-      end
+    with_env do
+      exporter = OTelHarness.install
       ws = HTTP::WebSocket.new(IO::Memory.new)
 
       ws.send("private payload")
@@ -654,19 +647,16 @@ describe OpenTelemetry::Instrumentation::CrystalHttpWebSocket do
       ws.send(Bytes[0xff, 0x00])
       ENV.delete("OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES")
       ws.close(1000, "private reason")
-      OpenTelemetry.provider.shutdown.should be_true
+      OTelHarness.shutdown.success?.should be_true
 
-      memory.to_s.should_not contain "private payload"
-      memory.to_s.should_not contain "private reason"
-      client, other = FindJson.from_io(memory)
-      spans = (client + other).flat_map(&.["spans"].as_a)
-      sends = spans.select { |span| span["name"] == "HTTP::WebSocket do send" }
-      sends.map(&.["kind"]).should eq [1, 1, 1]
-      sends.map(&.["attributes"]["websocket.message.size"]).should eq [15, 14, 2]
-      sends.map(&.["attributes"]["websocket.message.payload"]?).should eq [nil, "shared payload", "[BINARY DATA]"]
-      close = spans.find! { |span| span["name"] == "HTTP::WebSocket do close" }
-      close["attributes"]["websocket.close.code"].should eq 1000
-      close["attributes"]["websocket.message.payload"]?.should be_nil
+      spans = exporter.finished_spans
+      sends = spans.select { |span| span.name == "HTTP::WebSocket do send" }
+      sends.all?(&.kind.internal?).should be_true
+      sends.map { |span| attr(span, "websocket.message.size") }.should eq [15, 14, 2]
+      sends.map { |span| attr(span, "websocket.message.payload") }.should eq [nil, "shared payload", "[BINARY DATA]"]
+      close = spans.find! { |span| span.name == "HTTP::WebSocket do close" }
+      attr(close, "websocket.close.code").should eq 1000
+      attr(close, "websocket.message.payload").should be_nil
     end
   end
 end

@@ -81,15 +81,7 @@ def run_handler(handler, &)
 end
 
 def capture_http_server_spans(processor, request)
-  memory = IO::Memory.new
-  checkout_config do
-    exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-    OpenTelemetry.configure(&.exporter = exporter)
-    begin
-      processor.process(IO::Memory.new(request), IO::Memory.new)
-    ensure
-      exporter.shutdown.should be_true
-    end
-  end
-  FindJson.from_io(memory)[1].flat_map(&.["spans"].as_a).select { |span| span["kind"] == 2 }
+  OTelHarness.capture do
+    processor.process(IO::Memory.new(request), IO::Memory.new)
+  end.select(&.kind.server?)
 end

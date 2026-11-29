@@ -12,7 +12,7 @@ private def http_client_installed?(value : String) : Bool
   output = IO::Memory.new
   error = IO::Memory.new
   status = Process.run(
-    ENV["CRYSTAL"]? || "crystal", ["eval", source],
+    ENV["CRYSTAL"]? || "crystal", ["eval", "--threads", "2", source],
     env: {"OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT" => value},
     chdir: root, output: output, error: error)
   fail "crystal eval failed: #{error}" unless status.success?

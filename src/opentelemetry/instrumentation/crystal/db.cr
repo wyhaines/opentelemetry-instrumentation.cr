@@ -234,45 +234,38 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_DB") do
             end
           end
 
-          def self.apply(span, endpoint : Endpoint?, sql : String, operation : String?) : Nil
-            span.client!
+          def self.attributes(endpoint : Endpoint?, sql : String, operation : String?)
+            attributes = {"db.query.text" => sanitize(sql, endpoint.try(&.system))} of String => String | Int32
+            attributes["db.operation.name"] = operation if operation
             if endpoint
-              span["db.system.name"] = endpoint.system
-              endpoint.namespace.try { |namespace| span["db.namespace"] = namespace }
-              endpoint.address.try { |address| span["server.address"] = address }
-              endpoint.port.try { |port| span["server.port"] = port }
+              attributes["db.system.name"] = endpoint.system
+              endpoint.namespace.try { |namespace| attributes["db.namespace"] = namespace }
+              endpoint.address.try { |address| attributes["server.address"] = address }
+              endpoint.port.try { |port| attributes["server.port"] = port }
             end
-            span["db.operation.name"] = operation if operation
-            span["db.query.text"] = sanitize(sql, endpoint.try(&.system))
+            attributes
           end
 
-          # Yields, and when the block raises, records the failed statement
-          # before re-raising.
           def self.trace_build_failure(session, sql : String, &)
-            start = OpenTelemetry.clock.instant
-            wall_start = OpenTelemetry.clock.utc
+            context = OpenTelemetry::Context.current
+            return yield if context.instrumentation_suppressed?
+
+            wall_start = Time.utc
             begin
               yield
             rescue error
-              record_failure(session.otel_resolved_endpoint, sql, error, start, wall_start)
+              record_failure(session.otel_resolved_endpoint, sql, error, wall_start, context)
             end
           end
 
-          # Records a statement that failed before it could run, such as one
-          # that does not prepare, then re-raises the error.
-          def self.record_failure(endpoint : Endpoint?, sql : String, error : Exception, start : Time::Instant, wall_start : Time) : NoReturn
+          # Records a statement that failed before it could run, then re-raises it.
+          def self.record_failure(endpoint : Endpoint?, sql : String, error : Exception, wall_start : Time, context : OpenTelemetry::Context) : NoReturn
             operation = operation(sql)
-            OpenTelemetry.in_span(span_name(endpoint, operation)) do |span|
-              span.start = start
-              span.wall_start = wall_start
-              apply(span, endpoint, sql, operation)
-              span["error.type"] = error.class.name
-              span.status.error!(error.message)
-              span.add_event("exception") do |event|
-                event["exception.type"] = error.class.name
-                event["exception.message"] = error.message.to_s
-                event["exception.stacktrace"] = error.backtrace?.try(&.join("\n")).to_s
-              end
+            attrs = attributes(endpoint, sql, operation)
+            attrs["error.type"] = error.class.name
+            TRACER.in_span(span_name(endpoint, operation), kind: :client, context: context, start_time: wall_start, attributes: attrs) do |span|
+              span.record_exception(error)
+              span.error!(error.message)
             end
             raise error
           end
@@ -319,29 +312,39 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_DB") do
       module DB
         private def self.build_database(uri : URI)
           database = previous_def
-          database.otel_endpoint = OpenTelemetry::Instrumentation::CrystalDB.endpoint(uri)
+          begin
+            database.otel_endpoint = OpenTelemetry::Instrumentation::CrystalDB.endpoint(uri)
+          rescue ex
+            OpenTelemetry.handle_error(ex, "Could not read the database endpoint")
+          end
           database
         end
 
         private def self.build_connection(uri : URI)
           connection = previous_def
-          connection.otel_endpoint = OpenTelemetry::Instrumentation::CrystalDB.endpoint(uri)
+          begin
+            connection.otel_endpoint = OpenTelemetry::Instrumentation::CrystalDB.endpoint(uri)
+          rescue ex
+            OpenTelemetry.handle_error(ex, "Could not read the database endpoint")
+          end
           connection
         end
       end
 
       class DB::Statement
         def_around_query_or_exec do |_args|
+          context = OpenTelemetry::Context.current
+          next yield if context.instrumentation_suppressed?
+
+          db = OpenTelemetry::Instrumentation::CrystalDB
           endpoint = connection.otel_resolved_endpoint
-          operation = OpenTelemetry::Instrumentation::CrystalDB.operation(command)
-          OpenTelemetry.in_span(OpenTelemetry::Instrumentation::CrystalDB.span_name(endpoint, operation)) do |span|
-            OpenTelemetry::Instrumentation::CrystalDB.apply(span, endpoint, command, operation)
-            begin
-              yield
-            rescue error
-              span["error.type"] = error.class.name
-              raise error
-            end
+          operation = db.operation(command)
+          attrs = db.attributes(endpoint, command, operation)
+          db.tracer.in_span(db.span_name(endpoint, operation), kind: :client, context: context, attributes: attrs) do |span|
+            yield
+          rescue error
+            span["error.type"] = error.class.name
+            raise error
           end
         end
       end

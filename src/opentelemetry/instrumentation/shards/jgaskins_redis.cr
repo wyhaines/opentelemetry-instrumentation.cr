@@ -32,23 +32,24 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_JGASKINS_REDIS") do
     if_version?(Redis, :>=, "0.3.1") do
       class Redis::Connection
         trace("run") do
-          OpenTelemetry.in_span(OpenTelemetry::Instrumentation::RedisCommand.span_name(command)) do |span|
-            span.client!
-            span["db.system.name"] = "redis"
-            span["db.operation.name"] = OpenTelemetry::Instrumentation::RedisCommand.operation(command)
-            span["db.query.text"] = OpenTelemetry::Instrumentation::RedisCommand.query_text(command)
-            span["db.namespace"] = (@uri.path.presence || "/")[1..].presence || "0"
-            # The same defaults the client connects with.
-            span["server.address"] = @uri.host.presence || "localhost"
-            span["server.port"] = @uri.port || 6379
-            span["network.transport"] = "tcp"
+          context = OpenTelemetry::Context.current
+          return previous_def if context.instrumentation_suppressed?
 
-            begin
-              previous_def
-            rescue error
-              span["error.type"] = error.class.name
-              raise error
-            end
+          command_info = OpenTelemetry::Instrumentation::RedisCommand
+          attrs = {
+            "db.system.name"    => "redis",
+            "db.operation.name" => command_info.operation(command),
+            "db.query.text"     => command_info.query_text(command),
+            "db.namespace"      => (@uri.path.presence || "/")[1..].presence || "0",
+            "server.address"    => @uri.host.presence || "localhost",
+            "server.port"       => @uri.port || 6379,
+            "network.transport" => "tcp",
+          }
+          OpenTelemetry::Instrumentation::JGaskinsRedis::TRACER.in_span(command_info.span_name(command), kind: :client, context: context, attributes: attrs) do |span|
+            previous_def
+          rescue error
+            span["error.type"] = error.class.name
+            raise error
           end
         end
       end

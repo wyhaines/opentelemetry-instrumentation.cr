@@ -10,9 +10,9 @@ describe "Kemal instrumentation" do
 
     spans.size.should eq 1
     span = spans.first
-    span["name"].should eq "GET /items/:id"
-    span["attributes"]["http.route"]?.should eq "/items/:id"
-    span["attributes"]["http.response.status_code"].should eq 200
+    span.name.should eq "GET /items/:id"
+    attr(span, "http.route").should eq "/items/:id"
+    attr(span, "http.response.status_code").should eq 200
   end
 
   it "leaves a miss without a route even when middleware runs" do
@@ -27,9 +27,9 @@ describe "Kemal instrumentation" do
 
     spans.size.should eq 1
     span = spans.first
-    span["name"].should eq "GET"
-    span["attributes"]["http.route"]?.should be_nil
-    span["attributes"]["http.response.status_code"].should eq 404
+    span.name.should eq "GET"
+    attr(span, "http.route").should be_nil
+    attr(span, "http.response.status_code").should eq 404
   end
 
   it "records the registered WebSocket template before the server span closes" do
@@ -42,8 +42,8 @@ describe "Kemal instrumentation" do
 
     spans.size.should eq 1
     span = spans.first
-    span["name"].should eq "GET /chat/:room"
-    span["attributes"]["http.route"]?.should eq "/chat/:room"
-    span["attributes"]["http.response.status_code"].should eq 101
+    span.name.should eq "GET /chat/:room"
+    attr(span, "http.route").should eq "/chat/:room"
+    attr(span, "http.response.status_code").should eq 101
   end
 end

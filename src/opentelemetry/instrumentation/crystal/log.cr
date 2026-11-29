@@ -78,27 +78,21 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_LOG") do
                                    } %}
         def {{ method.id }}(*, exception : Exception? = nil)
           severity = Severity.new({{ severity }})
-          if (span = OpenTelemetry::Trace.current_span) && level <= severity
-            # There is an active span, so attach this log
-            dsl = Emitter.new(@source, severity, exception)
-            result = yield dsl
-            entry =
-              case result
-              when Entry
-                result
-              else
-                dsl.emit(result.to_s)
+          log_backend = OpenTelemetry::Instrumentation::LogBackend
+          if level <= severity && (span = log_backend.recording_span) && !@backend.is_a?(OpenTelemetry::Instrumentation::LogBackend)
+            if @backend
+              previous_def(exception: exception) do |emitter|
+                result = yield emitter
+                log_backend.record_result(span, emitter, result, exception: exception)
               end
-            backend = @backend
-            span.add_event("Log.#{entry.severity.label}#{" - #{entry.source}" unless entry.source.empty?}") do |event|
-              OpenTelemetry::Instrumentation::LogBackend.apply_log_entry(entry, event)
+            else
+              emitter = Emitter.new(@source, severity, exception)
+              result = yield emitter
+              log_backend.record_result(span, emitter, result, exception: exception)
+              nil
             end
-
-            return unless backend
-
-            backend.dispatch entry
           else
-            previous_def { |e| yield e }
+            previous_def(exception: exception) { |emitter| yield emitter }
           end
         end
         {% end %}

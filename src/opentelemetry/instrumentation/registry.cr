@@ -1,10 +1,11 @@
 require "./instrument"
+require "sync/mutex"
 
 module OpenTelemetry
   module Instrumentation
     class Registry
       @@name_to_class_map = {} of String => OpenTelemetry::Instrumentation::Instrument.class
-      @@lock = Mutex.new
+      @@lock = Sync::Mutex.new
 
       def self.[]=(name, klass)
         @@lock.synchronize do
@@ -17,13 +18,11 @@ module OpenTelemetry
       end
 
       def self.register(klass)
-        @@lock.synchronize do
-          @@name_to_class_map[klass.instrument_name.downcase] = klass
-        end
+        self[klass.instrument_name.downcase] = klass
       end
 
       def self.registry
-        @name_to_class_map
+        @@lock.synchronize { @@name_to_class_map.dup }
       end
 
       def self.[](key)
@@ -31,15 +30,15 @@ module OpenTelemetry
       end
 
       def self.get(key)
-        @@name_to_class_map[key]
+        @@lock.synchronize { @@name_to_class_map[key] }
       end
 
       def self.instrument_names
-        @@name_to_class_map.keys
+        @@lock.synchronize { @@name_to_class_map.keys }
       end
 
       def self.instruments
-        @@name_to_class_map.values
+        @@lock.synchronize { @@name_to_class_map.values }
       end
     end
   end

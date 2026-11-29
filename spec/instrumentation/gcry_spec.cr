@@ -2,27 +2,20 @@ require "../spec_helper"
 
 describe "gcry instrumentation" do
   {% if flag?(:spec_gcry) %}
-    it "reports process-heap pauses through the IO exporter" do
-      checkout_config do
-        memory = IO::Memory.new
-        OpenTelemetry.configure do |config|
-          config.exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-        end
-
-        names = OpenTelemetry::Instrumentation::Registry.instrument_names
-        names.should contain("gc")
-        names.should contain("gcry")
+    it "reports process-heap pauses in a root span" do
+      names = OpenTelemetry::Instrumentation::Registry.instrument_names
+      names.should contain("gc")
+      names.should contain("gcry")
+      spans = OTelHarness.capture do
         GC.collect
         OpenTelemetry::Instrumentation::Gcry.record_stats
-        OpenTelemetry.provider.shutdown.should be_true
-        _, traces = FindJson.from_io(memory)
-        span = traces.flat_map(&.["spans"].as_a).find! { |entry| entry["name"] == "gcry.stats" }
-        attrs = span["attributes"]
-        attrs["gcry.pause.count"].as_i64.should be > 0
-        attrs["gcry.pause.total_ns"].as_i64.should be >= attrs["gcry.pause.max_ns"].as_i64
-        attrs["gcry.pause.max_ns"].as_i64.should be > 0
-        attrs["gcry.os_mapped_bytes"].as_i64.should be > 0
       end
+      span = spans.find! { |entry| entry.name == "gcry.stats" }
+      span.parent_span_context.valid?.should be_false
+      attr(span, "gcry.pause.count").as(Int64).should be > 0
+      attr(span, "gcry.pause.total_ns").as(Int64).should be >= attr(span, "gcry.pause.max_ns").as(Int64)
+      attr(span, "gcry.pause.max_ns").as(Int64).should be > 0
+      attr(span, "gcry.os_mapped_bytes").as(Int64).should be > 0
     end
   {% else %}
     it "keeps the standard GC instrument when gcry is loaded only as a library" do

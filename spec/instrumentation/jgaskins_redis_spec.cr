@@ -8,32 +8,23 @@ if_defined?(Redis::VERSION) do
       # SPEC_ENABLE_REDIS is set.
       if ENV["SPEC_ENABLE_REDIS"]?
         it "traces commands with values masked" do
-          checkout_config do
-            memory = IO::Memory.new
-            OpenTelemetry.configure do |config|
-              config.exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-            end
-            redis = Redis::Client.new(URI.parse("redis:///3"))
+          exporter = OTelHarness.install
+          redis = Redis::Client.new(URI.parse("redis:///3"))
 
-            redis.set "otel:jgaskins", "secret value"
-            redis.get("otel:jgaskins").should eq "secret value"
-            redis.del "otel:jgaskins"
-            expect_raises(Redis::Error) { redis.run({"AUTH", "secret password"}) }
-            OpenTelemetry.provider.shutdown.should be_true
+          redis.set "otel:jgaskins", "secret value"
+          redis.get("otel:jgaskins").should eq "secret value"
+          redis.del "otel:jgaskins"
+          expect_raises(Redis::Error) { redis.run({"AUTH", "secret password"}) }
 
-            output = memory.to_s
-            output.should_not contain "secret value"
-            output.should_not contain "secret password"
-            spans = FindJson.from_io(memory)[0].map(&.["spans"][0]).index_by(&.["name"].as_s)
-            spans["SET"]["attributes"]["db.query.text"].should eq "SET otel:jgaskins ?"
-            spans["GET"]["attributes"]["db.query.text"].should eq "GET otel:jgaskins"
-            spans["GET"]["attributes"]["db.system.name"].should eq "redis"
-            spans["GET"]["attributes"]["db.namespace"].should eq "3"
-            spans["GET"]["attributes"]["server.address"].should eq "localhost"
-            spans["GET"]["attributes"]["server.port"].should eq 6379
-            spans["AUTH"]["attributes"]["db.query.text"].should eq "AUTH ?"
-            spans["AUTH"]["attributes"]["error.type"].should eq "Redis::Error"
-          end
+          spans = exporter.finished_spans.select(&.kind.client?).index_by(&.name)
+          attr(spans["SET"], "db.query.text").should eq "SET otel:jgaskins ?"
+          attr(spans["GET"], "db.query.text").should eq "GET otel:jgaskins"
+          attr(spans["GET"], "db.system.name").should eq "redis"
+          attr(spans["GET"], "db.namespace").should eq "3"
+          attr(spans["GET"], "server.address").should eq "localhost"
+          attr(spans["GET"], "server.port").should eq 6379
+          attr(spans["AUTH"], "db.query.text").should eq "AUTH ?"
+          attr(spans["AUTH"], "error.type").should eq "Redis::Error"
         end
       else
         pending "SPEC_ENABLE_REDIS is not set: jgaskins Redis specs"

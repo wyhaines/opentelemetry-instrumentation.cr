@@ -48,9 +48,11 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_STEFANWILLE_REDIS") do
                      @dns_timeout : Time::Span? = nil, @connect_timeout : Time::Span? = nil, @reconnect = true, @command_timeout : Time::Span? = nil,
                      @namespace : String = "")
         if url
-          uri = @uri = URI.parse(url)
-          path = uri.path
-          @database = path[1..-1].to_i if path && path.size > 1
+          begin
+            @uri = URI.parse(url)
+          rescue ex
+            OpenTelemetry.handle_error(ex, "Could not read the Redis endpoint")
+          end
         end
 
         previous_def
@@ -74,28 +76,32 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_STEFANWILLE_REDIS") do
       end
 
       # :nodoc:
-      def self.span_attributes(span, connection : Redis::Connection?, request)
-        span["db.system.name"] = "redis"
-        span["db.operation.name"] = OpenTelemetry::Instrumentation::RedisCommand.operation(request)
-        span["db.query.text"] = OpenTelemetry::Instrumentation::RedisCommand.query_text(request)
-        return unless connection
-
-        span["db.namespace"] = (connection.database || 0).to_s
-        connection.otel_address.try { |address| span["server.address"] = address }
-        connection.otel_port.try { |port| span["server.port"] = port }
-        connection.otel_transport.try { |transport| span["network.transport"] = transport }
+      def self.span_attributes(connection : Redis::Connection?, request)
+        attributes = {
+          "db.system.name"    => "redis",
+          "db.operation.name" => OpenTelemetry::Instrumentation::RedisCommand.operation(request),
+          "db.query.text"     => OpenTelemetry::Instrumentation::RedisCommand.query_text(request),
+        } of String => String | Int32
+        if connection
+          attributes["db.namespace"] = (connection.database || 0).to_s
+          connection.otel_address.try { |address| attributes["server.address"] = address }
+          connection.otel_port.try { |port| attributes["server.port"] = port }
+          connection.otel_transport.try { |transport| attributes["network.transport"] = transport }
+        end
+        attributes
       end
 
       # :nodoc:
-      def self.in_command_span(connection : Redis::Connection?, request, &)
-        OpenTelemetry.in_span(span_name(request)) do |span|
-          span_attributes(span, connection, request)
-          begin
-            yield span
-          rescue error
-            span["error.type"] = error.class.name
-            raise error
-          end
+      def self.in_command_span(connection : Redis::Connection?, request, *, kind : OpenTelemetry::Trace::SpanKind, &)
+        context = OpenTelemetry::Context.current
+        return yield nil if context.instrumentation_suppressed?
+
+        attrs = span_attributes(connection, request)
+        OpenTelemetry::Instrumentation::StefanWilleRedis::TRACER.in_span(span_name(request), kind: kind, context: context, attributes: attrs) do |span|
+          yield span
+        rescue error
+          span["error.type"] = error.class.name
+          raise error
         end
       end
     end
@@ -109,24 +115,16 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_STEFANWILLE_REDIS") do
     end
 
     class Redis::Future
-      property trace_parent : OpenTelemetry::Propagation::TraceContext::TraceParent? = nil
+      property otel_parent : OpenTelemetry::Trace::SpanContext? = nil
 
       trace("value=") do
-        OpenTelemetry.in_span("Redis::Future#value=") do |span|
-          span.consumer!
-          parent = OpenTelemetry::Span.build do |pspan|
-            pspan.is_recording = false
+        context = OpenTelemetry::Context.current
+        return previous_def if context.instrumentation_suppressed?
 
-            if tptid = trace_parent.try &.trace_id
-              pspan.context.trace_id = tptid
-              span.context.trace_id = tptid
-            end
-            if tpsid = trace_parent.try &.span_id
-              pspan.context.span_id = tpsid
-            end
-          end
-          span.parent = parent
-
+        if parent = @otel_parent
+          context = OpenTelemetry::Trace.with_span(OpenTelemetry::Trace.non_recording_span(parent), context)
+        end
+        OpenTelemetry::Instrumentation::StefanWilleRedis::TRACER.in_span("Redis::Future#value=", kind: :consumer, context: context) do
           previous_def
         end
       end
@@ -134,61 +132,33 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_STEFANWILLE_REDIS") do
 
     class Redis::Strategy::SingleStatement
       trace("command") do
-        Redis.in_command_span(@connection, request) do |span|
-          span.client!
-          previous_def
-        end
+        Redis.in_command_span(@connection, request, kind: :client) { previous_def }
       end
     end
 
     class Redis::Strategy::PauseDuringPipeline
-      # This always raises, so it can't use a span block.
       def command(request : Request)
-        span = OpenTelemetry.in_span(Redis.span_name(request))
-        Redis.span_attributes(span, nil, request)
-        previous_def
-      rescue exception
-        if span
-          span["error.type"] = exception.class.name
-          span.status.error!(exception.message)
-          exception.span_status_message_set = true
-        end
-        raise exception
-      ensure
-        if span
-          OpenTelemetry.trace.close_span(span)
-        end
+        Redis.in_command_span(nil, request, kind: :internal) { previous_def }
       end
     end
 
     class Redis::Strategy::PauseDuringTransaction
-      # This always raises, so it can't use a span block.
       def command(request : Request)
-        span = OpenTelemetry.in_span(Redis.span_name(request))
-        Redis.span_attributes(span, nil, request)
-        previous_def
-      rescue exception
-        if span
-          span["error.type"] = exception.class.name
-          span.status.error!(exception.message)
-          exception.span_status_message_set = true
-        end
-        raise exception
-      ensure
-        if span
-          OpenTelemetry.trace.close_span(span)
-        end
+        Redis.in_command_span(nil, request, kind: :internal) { previous_def }
       end
     end
 
     class Redis::Strategy::Pipeline
       trace("command") do
-        Redis.in_command_span(@connection, request) do |span|
-          span.producer!
+        Redis.in_command_span(@connection, request, kind: :producer) do |span|
           future = previous_def
-
-          future.trace_parent = OpenTelemetry::Propagation::TraceContext::TraceParent.from_span_context(span.context)
-
+          begin
+            if (parent = span.try &.span_context) && parent.valid?
+              future.otel_parent = parent
+            end
+          rescue ex
+            OpenTelemetry.handle_error(ex, "Could not capture the Redis pipeline span context")
+          end
           future
         end
       end

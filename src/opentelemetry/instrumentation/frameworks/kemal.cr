@@ -3,6 +3,7 @@ require "../crystal/http_server"
 
 # Adds the registered HTTP or WebSocket route template to the existing HTTP
 # server span during dispatch. Require Kemal before opentelemetry-instrumentation.
+# Add and configure the OpenTelemetry SDK in the application to export those spans.
 #
 # ## Configuration
 #

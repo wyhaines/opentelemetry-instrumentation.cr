@@ -94,17 +94,23 @@ module OpenTelemetry::Instrumentation::HttpSemantics
 
   def self.record_exception(span, exception)
     span["error.type"] = exception.class.name
-    span.status.error!(exception.message)
+    span.record_exception(exception)
+    span.error!(exception.message)
   end
 
-  def self.inject(span, headers)
-    propagator = OpenTelemetry::Propagation::TraceContext.new
-    propagator.inject(headers)
-    if span.context.trace_state.empty?
-      headers.delete("tracestate")
-    else
-      headers["tracestate"] = propagator.tracestate(span.context)
-    end
+  def self.inject(headers, context)
+    prop = OpenTelemetry.propagator
+    prop.fields.each { |field| headers.delete(field) }
+    prop.inject(headers, context)
+  rescue ex
+    OpenTelemetry.handle_error(ex, "Could not inject HTTP propagation headers")
+  end
+
+  def self.extract(headers)
+    OpenTelemetry.propagator.extract(headers, OpenTelemetry::Context.root)
+  rescue ex
+    OpenTelemetry.handle_error(ex, "Could not extract HTTP propagation headers")
+    OpenTelemetry::Context.root
   end
 
   def self.record_peer(span, address)
@@ -118,30 +124,34 @@ module OpenTelemetry::Instrumentation::HttpSemantics
   end
 
   class ClientExchange
-    getter span : OpenTelemetry::Span
+    @span : OpenTelemetry::Trace::Span
     property input : IO?
-    property client : HTTP::Client?
+    property client_id : UInt64?
     property? reading_response = false
-    @status_error = false
+    @status_code : Int32?
 
     def initialize(@span)
     end
 
-    def self.trace(original_method, address, port, uri, &)
+    def self.trace(tracer, original_method, address, port, uri, context, &)
       method = HttpSemantics.request_method(original_method)
-      OpenTelemetry.in_span(HttpSemantics.method_name(method)) do |span|
-        span.client!
-        HttpSemantics.record_method(span, method, original_method)
-        span["server.address"] = address if address
-        span["server.port"] = port
-        span["url.full"] = HttpSemantics.redact_url(uri) if uri
+      attrs = OpenTelemetry::Attributes.build do |attributes|
+        HttpSemantics.record_method(attributes, method, original_method)
+        attributes["server.address"] = address if address
+        attributes["server.port"] = port
+        attributes["url.full"] = HttpSemantics.redact_url(uri) if uri
+      end
+      tracer.in_span(HttpSemantics.method_name(method), kind: :client, context: context, attributes: attrs, record_exception: false) do |span|
         fiber = Fiber.current
         previous_exchange = fiber.otel_http_client_exchange
         exchange = new(span)
         fiber.otel_http_client_exchange = exchange
         begin
-          yield exchange
+          result = yield exchange
+          exchange.finish_response
+          result
         rescue ex
+          exchange.finish_response(failed: true)
           HttpSemantics.record_exception(span, ex)
           raise ex
         ensure
@@ -162,17 +172,17 @@ module OpenTelemetry::Instrumentation::HttpSemantics
     end
 
     def record_response(response)
-      code = response.status_code
-      @span["http.response.status_code"] = code
+      @status_code = response.status_code
       HttpSemantics.record_protocol(@span, response.version)
-      if 400 <= code < 600
-        @span["error.type"] = code.to_s
-        @span.status.error!
-        @status_error = true
-      elsif @status_error
-        @span.attributes.delete("error.type")
-        @span.status.unset!
-        @status_error = false
+    end
+
+    def finish_response(*, failed = false)
+      if code = @status_code
+        @span["http.response.status_code"] = code
+        if !failed && 400 <= code < 600
+          @span["error.type"] = code.to_s
+          @span.error!
+        end
       end
     end
   end
@@ -189,7 +199,7 @@ module OpenTelemetry::Instrumentation::HttpSemantics
     class HTTP::Client::Response
       def self.from_io?(io, ignore_body = false, decompress = true, &block)
         exchange = Fiber.current.otel_http_client_exchange
-        if exchange && exchange.input.same?(io) && !exchange.reading_response?
+        if !OpenTelemetry::Context.current.instrumentation_suppressed? && exchange && exchange.input.same?(io) && !exchange.reading_response?
           exchange.reading_response = true
           begin
             previous_def(io, ignore_body, decompress) do |response|
@@ -229,15 +239,19 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
 
         class OpenSSL::SSL::Socket::Client
           trace("initialize") do
-            if Fiber.current.otel_http_client_connecting
-              span = OpenTelemetry.in_span("Negotiate SSL")
+            otel_context = OpenTelemetry::Context.current
+            if !otel_context.instrumentation_suppressed? && Fiber.current.otel_http_client_connecting
+              span = OpenTelemetry::Instrumentation::CrystalHttpClient::TRACER.start_span("Negotiate SSL", context: otel_context)
             end
             previous_def
           rescue ex
-            span.try &.status.error!(ex.message)
+            if span
+              span.record_exception(ex)
+              span.error!(ex.message)
+            end
             raise ex
           ensure
-            OpenTelemetry.close_span if span
+            span.try &.end
           end
         end
       {% end %}
@@ -249,19 +263,20 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
 
         private def self.exec(uri : URI, tls : TLSContext = nil, &)
           previous_def(uri, tls) do |client, path|
-            client.otel_http_original_uri = uri
+            client.otel_http_original_uri = uri unless OpenTelemetry::Context.current.instrumentation_suppressed?
             yield client, path
           end
         end
 
         trace("io") do
+          context = OpenTelemetry::Context.current
+          return previous_def if context.instrumentation_suppressed?
+
           input = if @io || !@reconnect
                     previous_def
                   else
-                    OpenTelemetry.in_span("HTTP::Client Connect") do |span|
-                      span["server.address"] = URI.unwrap_ipv6(@host)
-                      span["server.port"] = @port
-
+                    attrs = {"server.address" => URI.unwrap_ipv6(@host), "server.port" => @port}
+                    OpenTelemetry::Instrumentation::CrystalHttpClient::TRACER.in_span("HTTP::Client Connect", kind: :client, context: context, attributes: attrs) do
                       {% unless flag?(:without_openssl) %}
                         fiber = Fiber.current
                         was_connecting = fiber.otel_http_client_connecting
@@ -277,11 +292,14 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
                     end
                   end
           exchange = Fiber.current.otel_http_client_exchange
-          exchange.attach_input(input) if exchange && exchange.client.same?(self)
+          exchange.attach_input(input) if exchange && exchange.client_id == object_id
           input
         end
 
         def_around_exec do |request|
+          context = OpenTelemetry::Context.current
+          next yield request if context.instrumentation_suppressed?
+
           semantics = OpenTelemetry::Instrumentation::HttpSemantics
           scheme = @tls ? "https" : "http"
           target = semantics.parse_url(request.resource)
@@ -294,9 +312,10 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
               path: target.path, query: target.query, fragment: target.fragment)
           end
 
-          OpenTelemetry::Instrumentation::HttpSemantics::ClientExchange.trace(request.method, address, port, uri) do |exchange|
-            exchange.client = self
-            semantics.inject(exchange.span, request.headers)
+          tracer = OpenTelemetry::Instrumentation::CrystalHttpClient::TRACER
+          OpenTelemetry::Instrumentation::HttpSemantics::ClientExchange.trace(tracer, request.method, address, port, uri, context) do |exchange|
+            exchange.client_id = object_id
+            semantics.inject(request.headers, OpenTelemetry::Context.current)
             yield request
           end
         end

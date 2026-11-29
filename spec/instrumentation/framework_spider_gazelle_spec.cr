@@ -14,7 +14,7 @@ describe ActionController::Router::RouteHandler do
     processor = HTTP::Server::RequestProcessor.new { |context| handler.call(context) }
     span = capture_http_server_spans(processor, "HEAD /items/42 HTTP/1.0\r\nHost: example.test\r\n\r\n").first
 
-    span["attributes"]["http.route"]?.should eq "/items/:id"
-    span["name"].should eq "HEAD /items/:id"
+    attr(span, "http.route").should eq "/items/:id"
+    span.name.should eq "HEAD /items/:id"
   end
 end

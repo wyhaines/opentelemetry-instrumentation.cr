@@ -46,6 +46,9 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
         alias Semantics = HttpSemantics
 
         def self.trace_handshake(host, path, port, tls, original_uri : URI? = nil, &)
+          context = OpenTelemetry::Context.current
+          return yield if context.instrumentation_suppressed?
+
           scheme = tls ? "https" : "http"
           default_port = tls ? 443 : 80
           address = URI.unwrap_ipv6(host)
@@ -53,7 +56,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
           uri = URI.new(scheme: scheme, host: address, port: port, path: target.try(&.path.presence) || "/",
             query: target.try(&.query), user: original_uri.try(&.user), password: original_uri.try(&.password),
             fragment: target.try(&.fragment))
-          Semantics::ClientExchange.trace("GET", address, port || default_port, uri) do |exchange|
+          Semantics::ClientExchange.trace(TRACER, "GET", address, port || default_port, uri, context) do |exchange|
             fiber = Fiber.current
             previous_handshake = fiber.otel_websocket_handshake
             fiber.otel_websocket_handshake = exchange
@@ -65,17 +68,24 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
           end
         end
 
-        def self.trace_operation(name, message = nil, *, binary : Bool = false, code = nil, &)
-          OpenTelemetry.in_span(name) do |span|
+        def self.trace_operation(name, message = nil, *, binary : Bool = false, close_code = nil, is_binary : Bool? = nil, &)
+          context = OpenTelemetry::Context.current
+          return yield if context.instrumentation_suppressed?
+
+          attrs = OpenTelemetry::Attributes.build do |attributes|
             if message
-              size = message.is_a?(String) ? message.bytesize : message.size
-              span["websocket.message.size"] = size
+              attributes["websocket.message.size"] = message.is_a?(String) ? message.bytesize : message.size
               if ENV.has_key?("OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES")
-                span["websocket.message.payload"] = binary ? "[BINARY DATA]" : message.to_s
+                attributes["websocket.message.payload"] = binary ? "[BINARY DATA]" : message.to_s
               end
             end
-            span["websocket.close.code"] = code.to_i if code
-            yield span
+            if code = close_code
+              attributes["websocket.close.code"] = code.to_i
+            end
+            attributes["websocket.message.binary"] = is_binary unless is_binary.nil?
+          end
+          TRACER.in_span(name, context: context, attributes: attrs, record_exception: false) do |span|
+            yield
           rescue ex
             Semantics.record_exception(span, ex)
             raise ex
@@ -96,9 +106,9 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
       class HTTP::Request
         trace("to_io") do
           exchange = Fiber.current.otel_websocket_handshake
-          if exchange && exchange.input.nil? && method == "GET" && headers.has_key?("Sec-WebSocket-Key")
+          if !OpenTelemetry::Context.current.instrumentation_suppressed? && exchange && exchange.input.nil? && method == "GET" && headers.has_key?("Sec-WebSocket-Key")
             exchange.attach_input(io)
-            OpenTelemetry::Instrumentation::HttpSemantics.inject(exchange.span, headers)
+            OpenTelemetry::Instrumentation::HttpSemantics.inject(headers, OpenTelemetry::Context.current)
           end
           previous_def
         end
@@ -110,6 +120,8 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
         end
 
         def self.new(uri : URI | String, headers : HTTP::Headers = HTTP::Headers.new) : self
+          return previous_def if OpenTelemetry::Context.current.instrumentation_suppressed?
+
           target = uri.is_a?(URI) ? uri : OpenTelemetry::Instrumentation::HttpSemantics.parse_url(uri)
           if target && (host = target.hostname.presence)
             tls = target.scheme.in?("wss", "https")
@@ -129,7 +141,7 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
             previous_def do |message|
               OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
                 {{ "HTTP::WebSocket handle #{entry[1].id}" }}, message, binary: {{ entry[1] == "binary" }}
-              ) { |_span| callback.call(message) }
+              ) { callback.call(message) }
             end
             callback
           end
@@ -138,8 +150,8 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
         def on_close(&callback : CloseCode, String ->) : Proc(CloseCode, String, Nil)
           previous_def do |code, message|
             OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
-              "HTTP::WebSocket handle close", message, code: code
-            ) { |_span| callback.call(code, message) }
+              "HTTP::WebSocket handle close", message, close_code: code
+            ) { callback.call(code, message) }
           end
           callback
         end
@@ -147,33 +159,32 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_WEBSOCKET") do
         trace("send") do
           OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
             "HTTP::WebSocket do send", message, binary: message.is_a?(Bytes)
-          ) { |_span| previous_def }
+          ) { previous_def }
         end
 
         trace("ping") do
           OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
             "HTTP::WebSocket do ping", message, binary: message.is_a?(Bytes)
-          ) { |_span| previous_def }
+          ) { previous_def }
         end
 
         trace("pong") do
           OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
             "HTTP::WebSocket do pong", message, binary: message.is_a?(Bytes)
-          ) { |_span| previous_def }
+          ) { previous_def }
         end
 
         trace("stream") do
-          OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation("HTTP::WebSocket do stream") do |span|
-            span["websocket.message.binary"] = binary
-            previous_def
-          end
+          OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation("HTTP::WebSocket do stream", is_binary: binary) { previous_def }
         end
 
         trace("close") do
+          return previous_def if OpenTelemetry::Context.current.instrumentation_suppressed?
+
           close_code = code || (CloseCode::NormalClosure if message)
           OpenTelemetry::Instrumentation::CrystalHttpWebSocket.trace_operation(
-            "HTTP::WebSocket do close", message, code: close_code
-          ) { |_span| previous_def }
+            "HTTP::WebSocket do close", message, close_code: close_code
+          ) { previous_def }
         end
       end
     end

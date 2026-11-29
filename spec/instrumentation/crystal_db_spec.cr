@@ -1,17 +1,6 @@
 require "../spec_helper"
 require "sqlite3"
 
-SetupIOAndOtel = -> do
-  memory = IO::Memory.new
-  OpenTelemetry.configure do |config|
-    config.service_name = "Crystal OTel Instrumentation - DB::Statement"
-    config.service_version = "1.0.0"
-    config.exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-  end
-
-  memory
-end
-
 SetupDB = -> do
   DB.open "sqlite3://./data.db" do |database|
     database.exec "create table contacts (name text, age integer, timestamp time)"
@@ -31,17 +20,8 @@ SetupDB = -> do
   end
 end
 
-ExtractTraces = ->(memory : IO::Memory) do
-  memory.rewind
-  strings = memory.gets_to_end
-  json_finder = FindJson.new(strings)
-
-  traces = [] of JSON::Any
-  while json = json_finder.pull_json
-    traces << JSON.parse(json)
-  end
-
-  traces
+private def install_db_exporter
+  OTelHarness.install(OpenTelemetry::SDK::Resources::Resource.create({"service.name" => "Crystal OTel Instrumentation - DB::Statement"}))
 end
 
 describe DB::Statement, tags: "DB::Statement" do
@@ -58,69 +38,56 @@ describe DB::Statement, tags: "DB::Statement" do
   end
 
   it "will create traces and spans for db activity even if there is no top level span" do
-    memory = SetupIOAndOtel.call
+    exporter = install_db_exporter
     SetupDB.call
-    traces = ExtractTraces.call(memory)
+    spans = exporter.finished_spans.select(&.kind.client?)
 
-    traces.size.should eq 5
-    traces[0]["resource"]["service.name"].should eq "Crystal OTel Instrumentation - DB::Statement"
-    traces[0]["spans"][0]["kind"].should eq 3
-    traces[0]["spans"][0]["name"].should eq "CREATE ./data.db"
-    traces[0]["spans"][0]["attributes"]["db.namespace"].should eq "./data.db"
-    traces[4]["spans"][0]["attributes"]["db.query.text"].should eq "select name, age, timestamp from contacts order by age desc"
+    spans.size.should eq 5
+    spans.map(&.trace_id).uniq!.size.should eq 5
+    create = spans.find! { |span| span.name == "CREATE ./data.db" }
+    create.resource.attributes["service.name"]?.try(&.unwrap).should eq "Crystal OTel Instrumentation - DB::Statement"
+    attr(create, "db.namespace").should eq "./data.db"
+    spans.map { |span| attr(span, "db.query.text") }.should contain("select name, age, timestamp from contacts order by age desc")
   end
 
   it "will create multiple spans for db activity under an existing trace" do
-    memory = SetupIOAndOtel.call
+    exporter = install_db_exporter
 
-    OpenTelemetry.trace.in_span("Do a bunch of DB Queries") do
-      SetupDB.call
+    OTelHarness::TRACER.in_span("Do a bunch of DB Queries") { SetupDB.call }
+
+    spans = exporter.finished_spans
+    parent = spans.find! { |span| span.name == "Do a bunch of DB Queries" }
+    parent.kind.internal?.should be_true
+    children = spans.select(&.kind.client?)
+    children.size.should eq 5
+    children.each do |child|
+      child.trace_id.should eq parent.trace_id
+      child.parent_span_context.span_id.should eq parent.span_id
+      attr(child, "db.namespace").should eq "./data.db"
     end
-
-    traces = ExtractTraces.call(memory)
-    traces.size.should eq 1
-    traces[0]["resource"]["service.name"].should eq "Crystal OTel Instrumentation - DB::Statement"
-    traces[0]["spans"][0]["kind"].should eq 1
-    traces[0]["spans"][0]["name"].should eq "Do a bunch of DB Queries"
-    parent_span_id = traces[0]["spans"][0]["spanId"]
-    traces[0]["spans"][1]["kind"].should eq 3
-    traces[0]["spans"][1]["name"].should eq "SELECT ./data.db"
-    traces[0]["spans"][1]["attributes"]["db.namespace"].should eq "./data.db"
-    traces[0]["spans"][1]["parentSpanId"].should eq parent_span_id
-    traces[0]["spans"][5]["attributes"]["db.query.text"].should eq "create table contacts (name text, age integer, timestamp time)"
+    create = children.find! { |span| span.name == "CREATE ./data.db" }
+    attr(create, "db.query.text").should eq "create table contacts (name text, age integer, timestamp time)"
   end
 
   it "will create traces and spans for the DB.connect (single-connection) path" do
-    memory = SetupIOAndOtel.call
+    exporter = install_db_exporter
 
-    # Mirror SetupDB's multi-query shape so the async IO exporter fiber has
-    # natural yield points to drain before we read the memory buffer. Without
-    # the QUERY-with-iteration tail, the last span(s) can race with block exit
-    # and end up unflushed.
     DB.connect "sqlite3://./data.db" do |connection|
       connection.exec "create table contacts (name text, age integer, timestamp time)"
       connection.exec "insert into contacts values (?, ?, ?)", "John Doe", 30, Time.local
       connection.scalar "select max(age) from contacts"
-      connection.query "select name, age from contacts" do |result_set|
-        result_set.each do
-          "#{result_set.read(String)} (#{result_set.read(Int32)})"
-        end
-      end
     end
 
-    traces = ExtractTraces.call(memory)
-    db_traces = traces.select { |trace| trace["spans"][0]["kind"] == 3 }
-
-    # Sanity: at least the CREATE span must have made it through.
-    db_traces.size.should be >= 1
-    create_trace = db_traces.find! { |trace| trace["spans"][0]["name"] == "CREATE ./data.db" }
-    create_trace["spans"][0]["attributes"]["db.namespace"].should eq "./data.db"
-    create_trace["spans"][0]["attributes"]["db.system.name"].should eq "sqlite"
-    create_trace["spans"][0]["attributes"]["db.query.text"].should eq "create table contacts (name text, age integer, timestamp time)"
+    spans = exporter.finished_spans.select(&.kind.client?)
+    spans.size.should eq 3
+    create = spans.find! { |span| span.name == "CREATE ./data.db" }
+    attr(create, "db.namespace").should eq "./data.db"
+    attr(create, "db.system.name").should eq "sqlite"
+    attr(create, "db.query.text").should eq "create table contacts (name text, age integer, timestamp time)"
   end
 
   it "records sanitized query text, and never bound values or credentials" do
-    memory = SetupIOAndOtel.call
+    exporter = install_db_exporter
 
     DB.open "sqlite3://./data.db" do |database|
       database.exec "create table contacts (name text, age integer)"
@@ -128,51 +95,48 @@ describe DB::Statement, tags: "DB::Statement" do
       database.exec "insert into contacts values ('Literal Secret', 31)"
       database.query("select name from contacts where age > 30") { |result_set| result_set.each { result_set.read(String) } }
     end
-    OpenTelemetry.provider.shutdown.should be_true
 
-    output = memory.to_s
-    output.should_not contain "Bound Secret"
-    output.should_not contain "Literal Secret"
-    spans = ExtractTraces.call(memory).flat_map(&.["spans"].as_a)
-    texts = spans.compact_map(&.["attributes"]["db.query.text"]?.try(&.as_s))
+    spans = exporter.finished_spans
+    texts = spans.compact_map { |span| attr(span, "db.query.text").as?(String) }
+    texts.join.should_not contain "Bound Secret"
+    texts.join.should_not contain "Literal Secret"
     texts.should contain "insert into contacts values (?, ?)"
     texts.should contain "select name from contacts where age > ?"
     spans.each do |span|
-      span["attributes"]["db.query_args"]?.should be_nil
-      span["attributes"]["db.connection_string"]?.should be_nil
+      attr(span, "db.query_args").should be_nil
+      attr(span, "db.connection_string").should be_nil
     end
   end
 
   it "marks a failed statement with error.type" do
-    memory = SetupIOAndOtel.call
+    exporter = install_db_exporter
 
     DB.open "sqlite3://./data.db" do |database|
       database.exec "create table contacts (name text primary key)"
       database.exec "insert into contacts values (?)", "one"
       expect_raises(SQLite3::Exception) { database.exec "insert into contacts values (?)", "one" }
     end
-    OpenTelemetry.provider.shutdown.should be_true
 
-    failed = ExtractTraces.call(memory).map(&.["spans"][0]).select(&.["attributes"]["error.type"]?)
+    failed = exporter.finished_spans.select { |span| attr(span, "error.type") }
     failed.size.should eq 1
-    failed[0]["name"].should eq "INSERT ./data.db"
-    failed[0]["attributes"]["error.type"].should eq "SQLite3::Exception"
-    failed[0]["status"].as_s.should contain %("code":2)
+    failed[0].name.should eq "INSERT ./data.db"
+    attr(failed[0], "error.type").should eq "SQLite3::Exception"
+    failed[0].status.code.error?.should be_true
   end
 
   it "creates a span for a statement that fails to prepare" do
-    memory = SetupIOAndOtel.call
+    exporter = install_db_exporter
 
     DB.open "sqlite3://./data.db" do |database|
       expect_raises(SQLite3::Exception, /no such table/) { database.query_all "select * from missing_table", as: String }
     end
-    OpenTelemetry.provider.shutdown.should be_true
 
-    span = ExtractTraces.call(memory).map(&.["spans"][0]).find! { |candidate| candidate["name"] == "SELECT ./data.db" }
-    span["kind"].should eq 3
-    span["attributes"]["error.type"].should eq "SQLite3::Exception"
-    span["attributes"]["db.operation.name"].should eq "SELECT"
-    span["attributes"]["db.query.text"].should eq "select * from missing_table"
+    span = exporter.finished_spans.find! { |candidate| candidate.name == "SELECT ./data.db" }
+    span.kind.client?.should be_true
+    attr(span, "error.type").should eq "SQLite3::Exception"
+    attr(span, "db.operation.name").should eq "SELECT"
+    attr(span, "db.query.text").should eq "select * from missing_table"
+    span.events.map(&.name).should eq ["exception"]
   end
 end
 

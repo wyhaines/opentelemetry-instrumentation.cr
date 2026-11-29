@@ -11,13 +11,16 @@ license: "Apache 2.0"
 dependencies:
   tracer:
     github: wyhaines/tracer.cr
-  opentelemetry-sdk:
-    github: wyhaines/opentelemetry-sdk.cr
-    branch: main
+  opentelemetry-api:
+    github: wyhaines/opentelemetry-api.cr
+    branch: spec-1.0
   defined:
     github: wyhaines/defined.cr
 
 development_dependencies:
+  opentelemetry-sdk:
+    github: wyhaines/opentelemetry-sdk.cr
+    branch: spec-1.0
   ameba:
     github: crystal-ameba/ameba
     version: ~> 1.7

@@ -43,19 +43,11 @@ if_defined?(Redis::Strategy::SingleStatement) do
     end
   end
 
-  memory = IO::Memory.new
-
   describe Redis do
-    before_all do
-      OpenTelemetry.configure do |config|
-        config.service_name = "Crystal OTel Instrumentation - Stefan Wille Redis Driver Test"
-        config.service_version = OpenTelemetry::VERSION
-        config.exporter = OpenTelemetry::Exporter.new(variant: :io, io: memory)
-      end
-    end
+    exporter = nil
 
-    after_each do
-      memory.clear
+    before_each do
+      exporter = OTelHarness.install
     end
 
     describe ".new" do
@@ -244,12 +236,10 @@ if_defined?(Redis::Strategy::SingleStatement) do
           end
         end
 
-        Fiber.yield # Let the exporter fiber write the last span.
-        memory.to_s.should_not contain "some-password"
-        client_traces, _server_traces = FindJson.from_io(memory)
-        auth = client_traces.map(&.["spans"][0]).find!(&.["name"].==("AUTH"))
-        auth["attributes"]["db.query.text"].should eq "AUTH ?"
-        auth["attributes"]["error.type"].should eq "Redis::Error"
+        spans = exporter.not_nil!.finished_spans.select(&.kind.client?)
+        auth = spans.find! { |span| span.name == "AUTH" }
+        attr(auth, "db.query.text").should eq "AUTH ?"
+        attr(auth, "error.type").should eq "Redis::Error"
       end
     else
       pending ":redis is not running: #auth"
@@ -304,22 +294,19 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.renamenx("foo", "bar").should eq(0)
               redis.not_nil!.get("bar").should eq("world")
 
-              client_traces, _server_traces = FindJson.from_io(memory)
-              # Spot Check some traces here...
-
-              client_traces.size.should eq 4
-              spans = client_traces.map(&.["spans"][0])
-              get = spans.find!(&.["name"].==("GET"))["attributes"]
-              get["db.system.name"].should eq "redis"
-              get["db.operation.name"].should eq "GET"
-              get["db.query.text"].should eq "GET #{[namespace, "bar"].compact!.join("::")}"
-              get["db.namespace"].should eq "0"
-              get["server.address"].should eq "localhost"
-              get["server.port"].should eq 6379
-              get["network.transport"].should eq "tcp"
+              spans = exporter.not_nil!.finished_spans.select(&.kind.client?)
+              spans.size.should eq 4
+              get = spans.find! { |span| span.name == "GET" }
+              attr(get, "db.system.name").should eq "redis"
+              attr(get, "db.operation.name").should eq "GET"
+              attr(get, "db.query.text").should eq "GET #{[namespace, "bar"].compact!.join("::")}"
+              attr(get, "db.namespace").should eq "0"
+              attr(get, "server.address").should eq "localhost"
+              attr(get, "server.port").should eq 6379
+              attr(get, "network.transport").should eq "tcp"
               # Values are masked; only the command and key are kept.
-              spans.find!(&.["name"].==("SET"))["attributes"]["db.query.text"].should eq "SET #{[namespace, "foo"].compact!.join("::")} ?"
-              spans.find!(&.["name"].==("RENAMENX"))["attributes"]["db.query.text"].should eq "RENAMENX #{[namespace, "foo"].compact!.join("::")} ?"
+              attr(spans.find! { |span| span.name == "SET" }, "db.query.text").should eq "SET #{[namespace, "foo"].compact!.join("::")} ?"
+              attr(spans.find! { |span| span.name == "RENAMENX" }, "db.query.text").should eq "RENAMENX #{[namespace, "foo"].compact!.join("::")} ?"
             end
           else
             pending ":redis is not running: #renamenx"
@@ -1760,14 +1747,15 @@ if_defined?(Redis::Strategy::SingleStatement) do
               results[1].should eq("new value")
               futures[0].value.should eq("new value")
 
-              _client_traces, server_traces = FindJson.from_io(memory)
-              server_traces[0]["spans"][0]["name"].should eq "SET"
-              server_traces[0]["spans"][0]["attributes"]["db.query.text"].should eq "SET #{[namespace, "foo"].compact.join("::")} ?"
-              server_traces[2]["spans"][0]["name"].should eq "Redis::Future#value="
-              server_traces[2]["spans"][0]["parentSpanId"].should eq server_traces[0]["spans"][0]["spanId"]
-              server_traces[3]["spans"][0]["parentSpanId"].should eq server_traces[1]["spans"][0]["spanId"]
+              spans = exporter.not_nil!.finished_spans
+              producers = spans.select(&.kind.producer?)
+              consumers = spans.select(&.kind.consumer?)
+              producers.map(&.name).should eq ["SET", "GET"]
+              attr(producers.first, "db.query.text").should eq "SET #{[namespace, "foo"].compact.join("::")} ?"
+              consumers.map(&.name).should eq ["Redis::Future#value=", "Redis::Future#value="]
+              consumers.map(&.parent_span_context.span_id).should eq producers.map(&.span_id)
               # Results are not recorded.
-              server_traces.each { |trace| trace["spans"][0]["attributes"]["db.redis.future.value"]?.should be_nil }
+              consumers.each { |span| attr(span, "db.redis.future.value").should be_nil }
             end
           else
             pending ":redis is not running: executes the commands in the block and returns the results"

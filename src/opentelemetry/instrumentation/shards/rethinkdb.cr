@@ -42,42 +42,42 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_RETHINKDB") do
     module RethinkDB
       class Connection
         trace("connect") do
-          OpenTelemetry.in_span("RethinkDB Connect") do |span|
-            span["user"] = user
-            span["db"] = db
-            span["host"] = host
-            span["port"] = port
+          context = OpenTelemetry::Context.current
+          return previous_def if context.instrumentation_suppressed?
+
+          attrs = {"user" => user, "db" => db, "host" => host, "port" => port}
+          OpenTelemetry::Instrumentation::RethinkDB::TRACER.in_span("RethinkDB Connect", kind: :client, context: context, attributes: attrs) do
             previous_def
           end
         end
 
         trace("authorise") do
-          OpenTelemetry.in_span("RethinkDB Authorise") do |span|
-            span["user"] = user
-            span["db"] = db
-            span["host"] = host
-            span["port"] = port
+          context = OpenTelemetry::Context.current
+          return previous_def if context.instrumentation_suppressed?
+
+          attrs = {"user" => user, "db" => db, "host" => host, "port" => port}
+          OpenTelemetry::Instrumentation::RethinkDB::TRACER.in_span("RethinkDB Authorise", kind: :client, context: context, attributes: attrs) do
             previous_def
           end
         end
 
         struct ResponseStream
           trace("query_term") do
-            OpenTelemetry.in_span("RethinkDB Query") do |span|
-              span["user"] = @conn.user
-              span["db"] = @conn.db
-              span["host"] = @conn.host
-              span["port"] = @conn.port
+            context = OpenTelemetry::Context.current
+            return previous_def if context.instrumentation_suppressed?
+
+            attrs = {"user" => @conn.user, "db" => @conn.db, "host" => @conn.host, "port" => @conn.port}
+            OpenTelemetry::Instrumentation::RethinkDB::TRACER.in_span("RethinkDB Query", kind: :client, context: context, attributes: attrs) do
               previous_def
             end
           end
 
           trace("query_continue") do
-            OpenTelemetry.in_span("RethinkDB Query Continue") do |span|
-              span["user"] = @conn.user
-              span["db"] = @conn.db
-              span["host"] = @conn.host
-              span["port"] = @conn.port
+            context = OpenTelemetry::Context.current
+            return previous_def if context.instrumentation_suppressed?
+
+            attrs = {"user" => @conn.user, "db" => @conn.db, "host" => @conn.host, "port" => @conn.port}
+            OpenTelemetry::Instrumentation::RethinkDB::TRACER.in_span("RethinkDB Query Continue", kind: :client, context: context, attributes: attrs) do
               previous_def
             end
           end

@@ -1,5 +1,5 @@
 require "defined"
-require "opentelemetry-sdk"
+require "opentelemetry-api"
 require "tracer"
 require "./ext/*"
 require "./opentelemetry-instrumentation/log_backend"

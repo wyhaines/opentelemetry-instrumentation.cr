@@ -61,9 +61,11 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GCRY") do
 
           class OpenTelemetry::Instrumentation::Gcry < OpenTelemetry::Instrumentation::Instrument
             def self.record_stats : Nil
+              return if OpenTelemetry::Context.current.instrumentation_suppressed?
+
               pause = ::Gcry.default_heap.otel_pause_stats
               mapped = ::Gcry.os_mapped_bytes
-              OpenTelemetry.trace.in_span("gcry.stats") do |span|
+              TRACER.in_span("gcry.stats", context: OpenTelemetry::Context.root) do |span|
                 span["gcry.pause.count"] = pause[:count]
                 span["gcry.pause.total_ns"] = pause[:total_ns]
                 span["gcry.pause.max_ns"] = pause[:max_ns]

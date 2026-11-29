@@ -15,13 +15,7 @@ require "../instrument"
 #
 # Right now I know of no way to do this. So the next best option is what we have implemented here. This
 # instrument creates a fiber that spends most of its life sleeping. One a regular interval, which defaults to
-# 300 seconds, it will wake, gather current GC stats, and create a span to record those. If there is a currently
-# active trace, the span will be injected into that trace. Otherwise, it will be a standalone trace.
-#
-# NOTE: If the API adds a mechanism for creating what is essentially a trace future, this will be changed so that
-# it can, based on a config setting, use that. This will let people choose to have GC spans _always_ exist only
-# in their own traces, which is probably what makes the most sense in a world where we can't hook directly into
-# the GC cycle.
+# 300 seconds, it wakes and reports current GC stats in a root span.
 #
 # ## Configuration
 #
@@ -75,7 +69,9 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GC") do
     class GC < OpenTelemetry::Instrumentation::Instrument
       # Records a span with the current GC statistics.
       def self.record_stats : Nil
-        OpenTelemetry.trace.in_span("GC Stats") do |span|
+        return if OpenTelemetry::Context.current.instrumentation_suppressed?
+
+        TRACER.in_span("GC Stats", context: OpenTelemetry::Context.root) do |span|
           if ENV["OTEL_CRYSTAL_GC_SIMPLE_STATS"]?
             stats = ::GC.stats
             span["gc.bytes_since_gc"] = stats.bytes_since_gc
@@ -108,13 +104,6 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_GC") do
   end
 
   if_version?(Crystal, :>=, "1.0.0") do
-    # It doesn't appear easy/possible to hook into the GC in a way that lets us
-    # record any stats in the moment before GC runs. If a means to do this can
-    # be achieved, the code below will become more deterministic. For now, though,
-    # the GC instrument will just be a fiber that wakes periodically to record a
-    # span with the GC stats. If there is an existing trace, the span will be
-    # inserted into it. If there is no currently active trace, the GC stats will
-    # create a single-span trace.
     spawn(name: "GC Span Recording") do
       loop do
         OpenTelemetry::Instrumentation::GC.record_stats

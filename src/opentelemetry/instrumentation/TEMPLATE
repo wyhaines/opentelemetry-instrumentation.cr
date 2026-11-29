@@ -68,6 +68,23 @@ unless_enabled?("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_INSTRUMENTATION_NAME") do
       # Do instrumentation, leveraging `trace` where possible to easily wrap methods in
       # instrumentation, and traditional monkeypatching where this is not possible. The approach
       # may change if Crystal ever supports a Ruby-like `prepend`.
+      class First::Class::Instrumented
+        trace("method_name") do
+          otel_context = OpenTelemetry::Context.current
+          return previous_def if otel_context.instrumentation_suppressed?
+
+          OpenTelemetry::Instrumentation::InstrumentName::TRACER.in_span(
+            "Operation", context: otel_context, kind: :client,
+            attributes: {"operation.name" => "method_name"}, record_exception: false
+          ) do |span|
+            previous_def
+          rescue ex
+            span.record_exception(ex)
+            span.error!(ex.message)
+            raise ex
+          end
+        end
+      end
     end
   end
 end

@@ -29,6 +29,8 @@ jobs:
         run: redis-server --daemonize yes && redis-cli ping
       - name: Install dependencies
         run: shards install
+      - name: Compile with and without the SDK
+        run: bash spec/compile_gate.sh
       - name: Run tests
         env:
           SPEC_ENABLE_REDIS: "1"
