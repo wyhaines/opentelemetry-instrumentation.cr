@@ -34,3 +34,4 @@ fi
 
 CRYSTAL_PATH="$runtime_path" run_crystal build --threads 2 --no-codegen --error-trace "$@" spec/compile_gate.cr
 CRYSTAL_PATH="$runtime_path:$gate_dir/sdk" run_crystal build --threads 2 --no-codegen --error-trace -D otel_compile_with_sdk "$@" spec/compile_gate.cr
+CRYSTAL_PATH="$runtime_path" run_crystal build --threads 2 --no-codegen --error-trace "$@" spec/compile_gate_http_request_only.cr

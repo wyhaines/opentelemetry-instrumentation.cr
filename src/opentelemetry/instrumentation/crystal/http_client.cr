@@ -272,6 +272,9 @@ end
 # This allows opt-out of specific instrumentation at compile time, via environment variables.
 OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT") do
   if_defined?(::HTTP::Client) do
+    # `http/request` defines an HTTP::Client namespace without the client. Install
+    # only when the client and its exec hook are present.
+    {% if ::HTTP::Client.has_method?("exec") %}
     # This exists to record the instrumentation in the OpenTelemetry::Instrumentation::Registry,
     # which may be used by other code/tools to introspect the installed instrumentation.
     # :nodoc:
@@ -397,5 +400,6 @@ OpenTelemetry::Instrumentation.unless_flag_enabled("OTEL_CRYSTAL_DISABLE_INSTRUM
         end
       end
     end
+    {% end %}
   end
 end
