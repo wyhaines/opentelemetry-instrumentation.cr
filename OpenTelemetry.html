@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="generator" content="Crystal Docs 1.21.0">
-<meta name="crystal_docs.project_version" content="0.6.0">
+<meta name="crystal_docs.project_version" content="1.0.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>OpenTelemetry - opentelemetry-instrumentation 0.6.0</title>
+  <title>OpenTelemetry - opentelemetry-instrumentation 1.0.0</title>
   <script type="text/javascript">
     CrystalDocs.base_path = "";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.6.0
+        1.0.0
       </span>
     </div>
   </div>
@@ -56,16 +56,6 @@
 
   <div class="types-list">
     <ul>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
-      <a href="Fiber.html">Fiber</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
-      <a href="Log.html">Log</a>
-      
-    </li>
   
   <li class="parent open current" data-id="opentelemetry-instrumentation/OpenTelemetry" data-name="opentelemetry">
       <a href="OpenTelemetry.html">OpenTelemetry</a>
@@ -162,16 +152,6 @@
       
     </li>
   
-  <li class=" " data-id="opentelemetry-instrumentation/String" data-name="string">
-      <a href="String.html">String</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/TCPSocket" data-name="tcpsocket">
-      <a href="TCPSocket.html">TCPSocket</a>
-      
-    </li>
-  
 </ul>
 
   </div>
@@ -200,61 +180,8 @@
     Overview
   </h2>
 
-  <pre><code class="language-crystal">
-## Global Trace Provider
-----------------------------------------------------------------
-
-OpenTelemetry.configure do |config|
-  config.service_name = &quot;my_app_or_library&quot;
-  config.service_version = &quot;1.1.1&quot;
-  config.exporter = OpenTelemetry::Exporter.new(variant: :stdout)
-end
-
-trace = OpenTelemetry.trace_provider(&quot;my_app_or_library&quot;, &quot;1.1.1&quot;).trace
-trace = OpenTelemetry.trace_provider do |provider|
-  provider.service_name = &quot;my_app_or_library&quot;
-  provider.service_version = &quot;1.1.1&quot;
-end.trace
-
-## Trace Providers as Objects With Unique Configuration
-----------------------------------------------------------------
-
-provider_a = OpenTelemetry::TraceProvider.new(&quot;my_app_or_library&quot;, &quot;1.1.1&quot;)
-provider_a.exporter = OpenTelemetry::Exporter.new(variant: :stdout)
-
-provider_b = OpenTelementry::TraceProvider.new do |config|
-  config.service_name = &quot;my_app_or_library&quot;
-  config.service_version = &quot;1.1.1&quot;
-  config.exporter = OpenTelemetry::Exporter.new(variant: :stdout)
-end
-
-## Getting a Trace From a Provider Object
-----------------------------------------------------------------
-
-trace = provider_a.trace # Inherit all configuration from the Provider Object
-
-trace = provider_a.trace(&quot;microservice foo&quot;, &quot;1.2.3&quot;) # Override the configuration
-
-trace = provider_a.trace do |provider|
-  provider.service_name = &quot;microservice foo&quot;
-  provider.service_version = &quot;1.2.3&quot;
-end.trace
-
-## Creating Spans Using a Trace
-----------------------------------------------------------------
-
-trace.in_span(&quot;request&quot;) do |span|
-  span.set_attribute(&quot;verb&quot;, &quot;GET&quot;)
-  span.set_attribute(&quot;url&quot;, &quot;http://example.com/foo&quot;)
-  span.add_event(&quot;dispatching to handler&quot;)
-  trace.in_span(&quot;handler&quot;) do |child_span|
-    child_span.add_event(&quot;handling request&quot;)
-    trace.in_span(&quot;db&quot;) do |child_span|
-      child_span.add_event(&quot;querying database&quot;)
-    end
-  end
-end
-</code></pre>
+  <p>The OpenTelemetry API for creating and propagating traces.
+Concurrency: process-wide configuration is atomic and active contexts are fiber-local.</p>
 
 
 
@@ -281,377 +208,47 @@ end
   </h2>
   
     
-      lib/opentelemetry-api/src/anyattribute.cr
+      lib/opentelemetry-api/src/api/any_value.cr
     
     <br/>
   
     
-      lib/opentelemetry-api/src/anyvalue.cr
+      lib/opentelemetry-api/src/api/attributes.cr
     
     <br/>
   
     
-      lib/opentelemetry-api/src/api/abstract_context.cr
+      lib/opentelemetry-api/src/api/baggage.cr
     
     <br/>
   
     
-      lib/opentelemetry-api/src/api/abstract_event.cr
+      lib/opentelemetry-api/src/api/context.cr
     
     <br/>
   
     
-      lib/opentelemetry-api/src/api/abstract_id_generator.cr
+      lib/opentelemetry-api/src/api/error_handler.cr
     
     <br/>
   
     
-      lib/opentelemetry-api/src/api/abstract_resource.cr
+      lib/opentelemetry-api/src/api/globals.cr
     
     <br/>
   
     
-      lib/opentelemetry-api/src/api/abstract_span.cr
+      lib/opentelemetry-api/src/api/instrumentation_scope.cr
     
     <br/>
   
     
-      lib/opentelemetry-api/src/api/abstract_span_context.cr
+      lib/opentelemetry-api/src/api/version.cr
     
     <br/>
   
     
-      lib/opentelemetry-api/src/api/abstract_status.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-api/src/api/id_generator/abstract_base.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-api/src/api/sendable.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-api/src/api/span/abstract_kind.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-api/src/api/span_context/abstract_config.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-api/src/api/trace_flags.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-api/src/attribute.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/aliases.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/clock.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/context.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/context/key.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/event.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporter.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/abstract.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/base.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/buffered_base.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/buffered_exporter.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/http.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/io.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/null.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/stdout.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/exporters/unbuffered_exporter.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/id_generator.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/id_generator/random.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/id_generator/unique.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/instrument.cr:1
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/instrument.cr:47
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/instrument/counter.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/log.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/log_provider.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/meter.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/meter/exceptions.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/meter_provider.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/name.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/opentelemetry-sdk.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/propagation/text_map_getter.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/propagation/text_map_setter.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/propagation/trace_context.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/propagation/trace_context/trace_parent.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/proto/common.pb.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/proto/logs.pb.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/proto/logs_service.pb.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/proto/resource.pb.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/proto/trace.pb.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/proto/trace_service.pb.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/provider.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/provider/configuration.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/provider/configuration/factory.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/resource.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/sampler.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/sampler/sampling_result.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/samplers/always_off.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/samplers/always_on.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/samplers/always_record.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/samplers/parent_based.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/samplers/trace_id_ratio_based.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/sendable.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/span.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/span/kind.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/span_context.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/span_context/config.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/status.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/trace.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/trace/exceptions.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/trace_flags.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/trace_provider.cr
-    
-    <br/>
-  
-    
-      lib/opentelemetry-sdk/src/version.cr
+      lib/opentelemetry-api/src/opentelemetry-api.cr
     
     <br/>
   

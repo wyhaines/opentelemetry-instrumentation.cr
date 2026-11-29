@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="generator" content="Crystal Docs 1.21.0">
-<meta name="crystal_docs.project_version" content="0.6.0">
+<meta name="crystal_docs.project_version" content="1.0.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>opentelemetry-instrumentation 0.6.0</title>
+  <title>opentelemetry-instrumentation 1.0.0</title>
   <script type="text/javascript">
   CrystalDocs.base_path = "";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.6.0
+        1.0.0
       </span>
     </div>
   </div>
@@ -56,16 +56,6 @@
 
   <div class="types-list">
     <ul>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
-      <a href="Fiber.html">Fiber</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
-      <a href="Log.html">Log</a>
-      
-    </li>
   
   <li class="parent " data-id="opentelemetry-instrumentation/OpenTelemetry" data-name="opentelemetry">
       <a href="OpenTelemetry.html">OpenTelemetry</a>
@@ -162,16 +152,6 @@
       
     </li>
   
-  <li class=" " data-id="opentelemetry-instrumentation/String" data-name="string">
-      <a href="String.html">String</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/TCPSocket" data-name="tcpsocket">
-      <a href="TCPSocket.html">TCPSocket</a>
-      
-    </li>
-  
 </ul>
 
   </div>
@@ -187,69 +167,84 @@
     <use href="#octicon-link"/>
   </svg>
 </a>opentelemetry-instrumentation</h1>
-<p>This package provides both the base functionality needed to build instrumentation for arbitrary classes/libraries, but also ready-made instrumentation for commonly used Crystal libraries.</p>
+<p>This shard provides tracing for Crystal's standard library and supported shards and frameworks. It also provides the base class and registry for custom instruments.</p>
+<p>The instruments use the Trace API from OpenTelemetry Specification v1.63.0 and apply Semantic Conventions v1.45.0 where applicable. The companion SDK exports over OTLP/HTTP using OTLP proto v1.11.1. The API and SDK are versioned independently. SDK 1.0.0 pairs with API <code>~&gt; 1.0</code>.</p>
+<p>Traces are stable. Logs and metrics are unimplemented in 1.0. See <a href="UPGRADING.md">Upgrading from 0.x</a>.</p>
 <h2><a id="installation" class="anchor" href="#installation">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
   </svg>
 </a>Installation</h2>
-<ol>
-<li>
-<p>Add the dependency to your <code>shard.yml</code>:</p>
+<p>Add the instrumentation shard and the SDK to your application's <code>shard.yml</code> and run <code>shards install</code>. The instrumentation shard itself depends on the API, so a library can use it without adding the SDK.</p>
 <pre><code class="language-yaml">dependencies:
   opentelemetry-instrumentation:
-    github: wyhaines/opentelemetry-instrumentation.cr</code></pre>
-</li>
-<li>
-<p>Run <code>shards install</code></p>
-</li>
-</ol>
+    github: wyhaines/opentelemetry-instrumentation.cr
+    version: ~&gt; 1.0
+  opentelemetry-sdk:
+    github: wyhaines/opentelemetry-sdk.cr
+    version: ~&gt; 1.0</code></pre>
 <h2><a id="usage" class="anchor" href="#usage">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
   </svg>
 </a>Usage</h2>
-<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation&quot;</span></code></pre>
-<p>Requiring the library installs every instrument whose target is loaded. Each instrument checks that its target class or shard is defined, and that its version is compatible, before it installs.</p>
-<p><strong>Require it after everything it should instrument.</strong> An instrument whose target isn't defined yet when it loads is skipped, and is not revisited. Some frameworks (such as <a href="https://luckyframework.org/">Lucky</a>) load code in an order that defeats this. To see which instruments were installed, check <code>OpenTelemetry::Instrumentation::Registry.instruments</code>:</p>
-<pre><code class="language-crystal">[<span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">CrystalDB</span>,
- <span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">CrystalHttpServer</span>,
- <span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">CrystalLog</span>]</code></pre>
-<p>If an instrument is missing, require it directly once its target is loaded. For instance, for the DB instrumentation:</p>
-<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;db&quot;</span>
-<span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation/src/opentelemetry/instrumentation/crystal/db&quot;</span></code></pre>
-<p>Call <code>OpenTelemetry.provider.shutdown</code> before the program exits, so that spans still waiting to be exported are sent.</p>
-<h2><a id="what-is-recorded" class="anchor" href="#what-is-recorded">
+<p>Require the libraries you want to instrument first, then require the instrumentation shard. Load the full <code>http/client</code> entry point before instrumentation when using the HTTP client hooks. Instrument registration checks for loaded targets and compatible method signatures. Use <code>OpenTelemetry::Instrumentation::Registry.instruments</code> to see which instruments loaded. If load order prevents a target from being detected, require its individual instrument after loading it. For example, after <code>require &quot;db&quot;</code>, load <code>opentelemetry-instrumentation/src/opentelemetry/instrumentation/crystal/db</code>.</p>
+<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;http/client&quot;</span>
+<span class="k">require</span> <span class="s">&quot;opentelemetry-sdk&quot;</span>
+<span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation&quot;</span>
+
+<span class="t">OpenTelemetry</span>.configure <span class="k">do</span> <span class="o">|</span>config<span class="o">|</span>
+  config.service_name <span class="o">=</span> <span class="s">&quot;catalog&quot;</span>
+<span class="k">end</span>
+
+puts <span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Instrumentation</span><span class="t">::</span><span class="t">Registry</span>.instruments
+response <span class="o">=</span> <span class="t">HTTP</span><span class="t">::</span><span class="t">Client</span>.get(<span class="s">&quot;https://example.com&quot;</span>)
+puts response.status_code</code></pre>
+<p>The installed SDK shuts down at exit by default. Call <code>OpenTelemetry::SDK.shutdown</code> for explicit shutdown. The SDK suppresses instrumentation during export, so its OTLP requests create no spans or propagation headers.</p>
+<h2><a id="what-each-instrument-records" class="anchor" href="#what-each-instrument-records">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
   </svg>
-</a>What Is Recorded</h2>
-<p>Spans use the OpenTelemetry semantic conventions where they apply. The instrumentation avoids recording data values:</p>
+</a>What each instrument records</h2>
+<p>| Instrument | Default data |
+| --- | --- |
+| HTTP server | Method, route template when set, URL scheme, path and query, available client and server addresses and server port, protocol, user agent, response status, and error details. Request spans start from a root context with any incoming propagation headers extracted. The server also traces connections and handler calls. |
+| HTTP client | Method, absolute URL, available server and peer addresses and ports, protocol, response status, and error details. Connection and TLS negotiation can produce child spans. The request span covers synchronous streamed response handling until the call returns or raises. |
+| WebSocket | The handshake uses HTTP client semantics. Message callbacks, send, ping, pong, stream and close operations use internal spans with <code>crystal.websocket.*</code> metadata such as byte size, binary flag, close code, and error details where applicable. Payload capture is off by default. |
+| DB | The operation names the span, falling back to the database system or <code>DB</code>. SQL query text is sanitized. The instrument also records the database system, namespace and server address/port when available. Bound values and connection URIs are excluded. Query and prepare failures set Error status without a description and set <code>error.type</code> to the exception class. The application still receives the exception. DB spans omit exception events, messages and backtraces. |
+| Redis (stefanwille and jgaskins) | Command, selected database, and available endpoint information. Query text preserves the first argument, often a key, and masks subsequent arguments. All arguments to <code>AUTH</code>, <code>ECHO</code>, <code>EVAL</code>, <code>EVAL_RO</code>, <code>HELLO</code>, <code>MIGRATE</code>, and <code>PING</code> are masked. Pipelines and transactions get one CLIENT span with <code>db.operation.batch.size</code>. Failures report status and exception type. |
+| RethinkDB | Operation, <code>db.system.name</code>, database namespace, available server address and port, and exception type on failure. Query data, usernames and exception messages are excluded. |
+| Log | An event on the current recording span with severity, source, the emitted message, and exception type when present. Message text is kept as supplied. Entry metadata and fiber-local log context are off by default. |
+| Kemal, Lucky and Spider-Gazelle | Matched route templates enrich HTTP server spans. Kemal also supplies the matched WebSocket route if available. |
+| Crystal GC | A periodic root <code>GC Stats</code> span with heap, allocation, and collection statistics. |
+| gcry | With gcry ≥ 0.40.0 on Crystal ≥ 1.21 built with <code>-Dgc_none</code>, a periodic root <code>gcry.stats</code> span records pause count, total and maximum pause durations in nanoseconds, and bytes mapped from the OS. Require <code>gcry</code> early, before the instrumentation. |</p>
+<p>HTTP capture excludes bodies and general-purpose request and response headers. The instruments redact client URL user information and the values of <code>X-Amz-Signature</code>, <code>X-Amz-Credential</code>, <code>X-Amz-Security-Token</code>, <code>AWSAccessKeyId</code>, <code>Signature</code>, <code>sig</code>, and <code>X-Goog-Signature</code>. Other query values, path segments, user agents, route templates, and HTTP exception messages and backtraces can appear in spans. Use <code>OpenTelemetry::Instrumentation.http_route = &quot;/products/:id&quot;</code> during dispatch to supply a template. The setter is available even when the server instrument is disabled.</p>
+<p>SQL sanitization masks string, numeric and Boolean literals, retains <code>NULL</code>, and strips comments. It handles SQL strings, PostgreSQL escape and dollar quotes, MySQL/MariaDB backslash escapes and backtick identifiers, and SQLite's double-quoted literals. Quoted identifiers may remain. An unterminated quoted token masks the rest of the statement. The instrument sanitizes parameterized SQL as well, a deliberate deviation from the semantic conventions' recommendation to capture parameterized text as-is.</p>
+<h2><a id="capture-and-configuration-switches" class="anchor" href="#capture-and-configuration-switches">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>Capture and configuration switches</h2>
 <ul>
-<li><strong>DB:</strong> <code>db.query.text</code> has string and numeric literals replaced by <code>?</code>. Bound parameter values and connection URIs are never recorded.</li>
-<li><strong>Redis:</strong> <code>db.query.text</code> keeps the command and its first argument (usually the key), and replaces the other arguments with <code>?</code>. The arguments of <code>AUTH</code>, <code>HELLO</code>, and <code>MIGRATE</code> are all masked.</li>
-<li><strong>HTTP</strong> request spans use the stable OpenTelemetry HTTP attributes. Server spans use the method and matched route template when available, and client spans use the method. Frameworks can pass the matched template to <code>OpenTelemetry::Instrumentation::CrystalHttpServer.route = template</code> during dispatch. The default known methods can be replaced with <code>OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS</code>, a comma-separated, case-sensitive list.</li>
-<li><strong>HTTP</strong> server spans record the path, query, and user agent when available. Client spans record the absolute URL with credentials redacted. Both scrub known sensitive query parameters. HTTP body data and generic request and response headers are excluded. Client spans include synchronous streamed response handling and end when the request call returns or raises.</li>
-<li><strong>WebSocket</strong> upgrades produce HTTP spans. Message callbacks and send operations produce internal spans with message metadata. Text payloads require <code>OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES</code>.</li>
-<li><strong>Kemal</strong> (1.9 and later) adds the matched HTTP or WebSocket route template to the HTTP server span when the route is dispatched.</li>
+<li><code>OTEL_CRYSTAL_LOG_CAPTURE_METADATA</code> includes Log entry metadata and fiber-local context. These can contain application data, including SQL and arguments from crystal-db debug logging.</li>
+<li><code>OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES</code> includes text payloads, including close reasons. Binary messages use a placeholder in place of the bytes. Streamed message content is excluded.</li>
+<li><code>OTEL_CRYSTAL_GC_SIMPLE_STATS</code> selects a smaller set of Crystal GC allocation and heap counters. <code>OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL</code> sets the positive interval in seconds for Crystal GC and gcry (default 300).</li>
+<li><code>OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS</code> overrides the list of known methods with a comma-separated, case-sensitive list. Entries are trimmed. An empty list uses the defaults. Methods outside the list record <code>_OTHER</code> and the original method.</li>
+<li><code>OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*</code> switches are read at compile time. The suffixes are <code>DB</code>, <code>GC</code>, <code>GCRY</code>, <code>HTTP_CLIENT</code>, <code>HTTP_SERVER</code>, <code>HTTP_WEBSOCKET</code>, <code>LOG</code>, <code>FRAMEWORK_KEMAL</code>, <code>FRAMEWORK_LUCKY</code>, <code>FRAMEWORK_SPIDER_GAZELLE</code>, <code>JGASKINS_REDIS</code>, <code>STEFANWILLE_REDIS</code>, and <code>RETHINKDB</code>.</li>
 </ul>
-<p>Each instrument can be turned off with its <code>OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*</code> environment variable; see the generated docs.</p>
-<h3><a id="gcry-process-gc" class="anchor" href="#gcry-process-gc">
+<p>The Crystal-specific Boolean switches are enabled by any value except an empty string, <code>0</code>, or <code>false</code> in any letter case. Unset switches are off. Capture and GC settings are read at runtime.</p>
+<h2><a id="sdk-runtime-considerations" class="anchor" href="#sdk-runtime-considerations">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
   </svg>
-</a>gcry process GC</h3>
-<p>On Crystal 1.21 or later, add <code>gcry</code> (≥ 0.40.0) to your shard dependencies, build with <code>-Dgc_none</code>, and require <code>&quot;gcry&quot;</code> early and <code>&quot;opentelemetry-instrumentation&quot;</code> last.</p>
-<p>Alongside <code>GC Stats</code>, the <code>gcry.stats</code> span reports the pause count, total and maximum pause durations in nanoseconds, and bytes gcry currently has mapped from the OS. Set <code>OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL</code> to adjust the period in seconds (default 300).</p>
-<p>With gcry on <code>CRYSTAL_PATH</code>, run its process-GC spec:</p>
-<pre><code class="language-sh">crystal spec -Dgc_none -Dspec_gcry spec/instrumentation/gcry_spec.cr</code></pre>
-<h2><a id="documentation" class="anchor" href="#documentation">
-  <svg class="octicon-link" aria-hidden="true">
-    <use href="#octicon-link"/>
-  </svg>
-</a>Documentation</h2>
-<p>The generated docs can all be found here:</p>
-<p><a href="https://wyhaines.github.io/opentelemetry-instrumentation.cr/">https://wyhaines.github.io/opentelemetry-instrumentation.cr/</a></p>
+</a>SDK runtime considerations</h2>
+<ul>
+<li>Console writes synchronously and can exceed deadlines. Process STDOUT inherits Crystal's broken-pipe behavior. For production Console output, supply a caller-owned IO, such as a <code>File</code>. SDK diagnostics go to STDERR by default.</li>
+<li>On Crystal 1.19 and 1.20 without execution contexts, an OTLP hostname lookup can block past the export deadline. For strict deadlines, use an IP-literal endpoint, build with <code>-Dpreview_mt -Dexecution_context</code>, or use Crystal 1.21 or later with its default runtime.</li>
+<li>On Crystal 1.19 and 1.20 with <code>-Dpreview_mt -Dexecution_context</code>, an <code>Isolated</code> execution context starts at root. Capture the current context and invoke a block through <code>ctx.wrap { ... }</code> to carry it across explicitly.</li>
+<li>Provider shutdown from its own sampler or processor callback waits for the invoking callback until its deadline. A Simple processor's reentrant <code>force_flush</code> from inside its own export excludes that export and returns <code>Timeout</code> immediately if other admitted ends are waiting behind it.</li>
+</ul>
+<p>See the <a href="https://wyhaines.github.io/opentelemetry-instrumentation.cr/">generated instrumentation reference</a> and the <a href="https://github.com/wyhaines/opentelemetry-sdk.cr#runtime-and-exporter-behavior">SDK documentation</a>.</p>
 <h2><a id="development" class="anchor" href="#development">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
@@ -257,7 +252,7 @@
 </a>Development</h2>
 <pre><code class="language-sh">shards install
 crystal spec</code></pre>
-<p>The Redis specs flush the Redis server on <code>localhost:6379</code>, so they only run when <code>SPEC_ENABLE_REDIS</code> is set. Point them at a throwaway server, never at one with data you want to keep.</p>
+<p>The Redis instrumentation specs use a loopback fixture on an ephemeral port. The stefanwille upstream suite runs when <code>SPEC_ENABLE_REDIS</code> is set and flushes the Redis server on <code>localhost:6379</code>. Use a throwaway server in an isolated environment for that suite.</p>
 <h2><a id="contributing" class="anchor" href="#contributing">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>

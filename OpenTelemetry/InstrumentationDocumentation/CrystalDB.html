@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="generator" content="Crystal Docs 1.21.0">
-<meta name="crystal_docs.project_version" content="0.6.0">
+<meta name="crystal_docs.project_version" content="1.0.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="../../js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>OpenTelemetry::InstrumentationDocumentation::CrystalDB - opentelemetry-instrumentation 0.6.0</title>
+  <title>OpenTelemetry::InstrumentationDocumentation::CrystalDB - opentelemetry-instrumentation 1.0.0</title>
   <script type="text/javascript">
     CrystalDocs.base_path = "../../";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.6.0
+        1.0.0
       </span>
     </div>
   </div>
@@ -56,16 +56,6 @@
 
   <div class="types-list">
     <ul>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
-      <a href="../../Fiber.html">Fiber</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
-      <a href="../../Log.html">Log</a>
-      
-    </li>
   
   <li class="parent open current" data-id="opentelemetry-instrumentation/OpenTelemetry" data-name="opentelemetry">
       <a href="../../OpenTelemetry.html">OpenTelemetry</a>
@@ -162,16 +152,6 @@
       
     </li>
   
-  <li class=" " data-id="opentelemetry-instrumentation/String" data-name="string">
-      <a href="../../String.html">String</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/TCPSocket" data-name="tcpsocket">
-      <a href="../../TCPSocket.html">TCPSocket</a>
-      
-    </li>
-  
 </ul>
 
   </div>
@@ -227,8 +207,8 @@
   </svg>
 </a>Methods Affected</h2>
 <ul>
-<li><code>DB::Statement</code>: wrapped with <code>DB::Statement#def_around_query_or_exec</code>, crystal-db's own hook for this.
-A span covers executing the statement. Reading the rows of a result set happens after the span ends.</li>
+<li><code>DB::Statement#around_query_or_exec</code>: a span covers executing the statement.
+For SQLite queries this includes the first result step, when SQLite first executes the query.</li>
 <li><code>DB::SessionMethods#build</code> and <code>DB::SessionMethods::PreparedQuery#build</code>: a statement that fails to
 prepare gets a span with the error.</li>
 <li><code>DB.build_database</code> and <code>DB.build_connection</code>: these record where a database or connection points.
@@ -245,10 +225,12 @@ The URI itself is not kept, since it can carry credentials.</li>
 <li><code>db.namespace</code>: the database name, or the file for SQLite.</li>
 <li><code>server.address</code> and <code>server.port</code>, when the URI names them.</li>
 <li><code>db.operation.name</code>: the leading SQL keyword, such as <code>SELECT</code>, when it is unambiguous.</li>
-<li><code>db.query.text</code>: the query with string and numeric literals replaced by <code>?</code>.</li>
+<li><code>db.query.text</code>: the query with string, numeric and Boolean literals replaced by <code>?</code>.
+Parameterized text is also sanitized as a deliberate deviation from the semantic conventions.</li>
 <li><code>error.type</code>: the exception class, when the statement fails.</li>
 </ul>
-<p>Bound parameter values are never recorded.</p>
+<p>Bound parameter values are never recorded. Query and prepare failures set Error status
+and the exception type. The span omits the exception message, backtrace and event.</p>
 <h2><a id="configuration" class="anchor" href="#configuration">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>

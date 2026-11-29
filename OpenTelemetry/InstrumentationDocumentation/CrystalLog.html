@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="generator" content="Crystal Docs 1.21.0">
-<meta name="crystal_docs.project_version" content="0.6.0">
+<meta name="crystal_docs.project_version" content="1.0.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="../../js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>OpenTelemetry::InstrumentationDocumentation::CrystalLog - opentelemetry-instrumentation 0.6.0</title>
+  <title>OpenTelemetry::InstrumentationDocumentation::CrystalLog - opentelemetry-instrumentation 1.0.0</title>
   <script type="text/javascript">
     CrystalDocs.base_path = "../../";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.6.0
+        1.0.0
       </span>
     </div>
   </div>
@@ -56,16 +56,6 @@
 
   <div class="types-list">
     <ul>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
-      <a href="../../Fiber.html">Fiber</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
-      <a href="../../Log.html">Log</a>
-      
-    </li>
   
   <li class="parent open current" data-id="opentelemetry-instrumentation/OpenTelemetry" data-name="opentelemetry">
       <a href="../../OpenTelemetry.html">OpenTelemetry</a>
@@ -162,16 +152,6 @@
       
     </li>
   
-  <li class=" " data-id="opentelemetry-instrumentation/String" data-name="string">
-      <a href="../../String.html">String</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/TCPSocket" data-name="tcpsocket">
-      <a href="../../TCPSocket.html">TCPSocket</a>
-      
-    </li>
-  
 </ul>
 
   </div>
@@ -219,9 +199,8 @@
     <use href="#octicon-link"/>
   </svg>
 </a>Reference: <a href="https://crystal-lang.org/api/1.4.0/Log.html">https://crystal-lang.org/api/1.4.0/Log.html</a></h3>
-<p>This instrument will record logs generated with <code><a href="../../Log.html">Log</a></code> as events in the current span. If there
-is no current span, the instrument is a NOP. In either case, configured logging then procedes
-as expected.</p>
+<p>Adds emitted <code>Log</code> entries as events on the current recording span. By default the event
+contains severity, source, message and exception type. Configured logging proceeds as usual.</p>
 <h2><a id="configuration" class="anchor" href="#configuration">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
@@ -230,7 +209,12 @@ as expected.</p>
 <ul>
 <li>
 <p><code>OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_LOG</code></p>
-<p>If set, this will <strong>disable</strong> the <code><a href="../../Log.html">Log</a></code> instrumentation.</p>
+<p>A truthy compile-time value disables the <code>Log</code> instrumentation.</p>
+</li>
+<li>
+<p><code>OTEL_CRYSTAL_LOG_CAPTURE_METADATA</code></p>
+<p>A truthy runtime value includes entry metadata and fiber-local log context.
+Unset, empty, <code>0</code> and case-insensitive <code>false</code> are off for both switches.</p>
 </li>
 </ul>
 <h2><a id="version-restrictions" class="anchor" href="#version-restrictions">
@@ -247,34 +231,7 @@ as expected.</p>
   </svg>
 </a>Methods Affected</h2>
 <ul>
-<li>
-<p><code><a href="../../Log.html#trace%28%2A%2Cexception%3AException%7CNil%3Dnil%2C%26%29-instance-method">Log#trace</a></code></p>
-<p>Attach the trace log event to the current span.</p>
-</li>
-<li>
-<p><code><a href="../../Log.html#debug%28%2A%2Cexception%3AException%7CNil%3Dnil%2C%26%29-instance-method">Log#debug</a></code></p>
-<p>Attach the debug log event to the current span.</p>
-</li>
-<li>
-<p><code><a href="../../Log.html#info%28%2A%2Cexception%3AException%7CNil%3Dnil%2C%26%29-instance-method">Log#info</a></code></p>
-<p>Attach the info log event to the current span.</p>
-</li>
-<li>
-<p><code><a href="../../Log.html#notice%28%2A%2Cexception%3AException%7CNil%3Dnil%2C%26%29-instance-method">Log#notice</a></code></p>
-<p>Attach the notice log event to the current span.</p>
-</li>
-<li>
-<p><code><a href="../../Log.html#warn%28%2A%2Cexception%3AException%7CNil%3Dnil%2C%26%29-instance-method">Log#warn</a></code></p>
-<p>Attach the warn log event to the current span.</p>
-</li>
-<li>
-<p><code><a href="../../Log.html#error%28%2A%2Cexception%3AException%7CNil%3Dnil%2C%26%29-instance-method">Log#error</a></code></p>
-<p>Attach the error log event to the current span.</p>
-</li>
-<li>
-<p><code><a href="../../Log.html#fatal%28%2A%2Cexception%3AException%7CNil%3Dnil%2C%26%29-instance-method">Log#fatal</a></code></p>
-<p>Attach the fatal log event to the current span.</p>
-</li>
+<li><code>Log::Backend#dispatch</code> receives emitted entries from both logging overloads.</li>
 </ul>
 
 

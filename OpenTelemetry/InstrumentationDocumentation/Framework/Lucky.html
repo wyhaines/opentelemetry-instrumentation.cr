@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="generator" content="Crystal Docs 1.21.0">
-<meta name="crystal_docs.project_version" content="0.6.0">
+<meta name="crystal_docs.project_version" content="1.0.0">
 <meta name="crystal_docs.project_name" content="opentelemetry-instrumentation">
 
 
@@ -14,7 +14,7 @@
 <script type="text/javascript" src="../../../js/doc.js"></script>
 
   <meta name="repository-name" content="opentelemetry-instrumentation">
-  <title>OpenTelemetry::InstrumentationDocumentation::Framework::Lucky - opentelemetry-instrumentation 0.6.0</title>
+  <title>OpenTelemetry::InstrumentationDocumentation::Framework::Lucky - opentelemetry-instrumentation 1.0.0</title>
   <script type="text/javascript">
     CrystalDocs.base_path = "../../../";
   </script>
@@ -45,7 +45,7 @@
       </h1>
 
       <span class="project-version">
-        0.6.0
+        1.0.0
       </span>
     </div>
   </div>
@@ -56,16 +56,6 @@
 
   <div class="types-list">
     <ul>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Fiber" data-name="fiber">
-      <a href="../../../Fiber.html">Fiber</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/Log" data-name="log">
-      <a href="../../../Log.html">Log</a>
-      
-    </li>
   
   <li class="parent open current" data-id="opentelemetry-instrumentation/OpenTelemetry" data-name="opentelemetry">
       <a href="../../../OpenTelemetry.html">OpenTelemetry</a>
@@ -162,16 +152,6 @@
       
     </li>
   
-  <li class=" " data-id="opentelemetry-instrumentation/String" data-name="string">
-      <a href="../../../String.html">String</a>
-      
-    </li>
-  
-  <li class=" " data-id="opentelemetry-instrumentation/TCPSocket" data-name="tcpsocket">
-      <a href="../../../TCPSocket.html">TCPSocket</a>
-      
-    </li>
-  
 </ul>
 
   </div>
@@ -221,24 +201,10 @@
 </a>Reference: <a href="https://luckyframework.github.io/lucky/Lucky/RouteHandler.html">https://luckyframework.github.io/lucky/Lucky/RouteHandler.html</a></h3>
 <p>Adds the registered Lucky route template to the HTTP server request span.</p>
 <p>To instrument a Lucky application, add the following requires to your <em>src/start_server.cr</em> file:</p>
-<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation&quot;</span>
+<pre><code class="language-crystal"><span class="k">require</span> <span class="s">&quot;opentelemetry-sdk&quot;</span>
+<span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation&quot;</span>
 <span class="k">require</span> <span class="s">&quot;opentelemetry-instrumentation/src/opentelemetry/instrumentation/**&quot;</span></code></pre>
-<p>After adding that, add a stanza to do some basic configuration of the OpenTelemetry framework:</p>
-<pre><code class="language-crystal"><span class="t">OpenTelemetry</span>.configure <span class="k">do</span> <span class="o">|</span>config<span class="o">|</span>
-  config.service_name <span class="o">=</span> <span class="s">&quot;My Lucky App&quot;</span>
-  config.service_version <span class="o">=</span> <span class="s">&quot;1.0.0&quot;</span>
-  config.exporter <span class="o">=</span> <span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Exporter</span>.new(variant: <span class="n">:http</span>) <span class="k">do</span> <span class="o">|</span>exporter<span class="o">|</span>
-    exporter <span class="o">=</span> exporter.<span class="k">as</span>(<span class="t">OpenTelemetry</span><span class="t">::</span><span class="t">Exporter</span><span class="t">::</span><span class="t">Http</span>)
-    exporter.endpoint <span class="o">=</span> <span class="s">&quot;https://otlp.nr-data.net:4318/v1/traces&quot;</span>
-    headers <span class="o">=</span> <span class="t">HTTP</span><span class="t">::</span><span class="t">Headers</span>.new
-    headers[<span class="s">&quot;api-key&quot;</span>] <span class="o">=</span> <span class="t">ENV</span>[<span class="s">&quot;NEW_RELIC_LICENSE_KEY&quot;</span>]?.to_s
-    exporter.headers <span class="o">=</span> headers
-  <span class="k">end</span>
-<span class="k">end</span></code></pre>
-<p>That is all that you should need to do. If your environment has an appropriate license key
-in the <em>NEW_RELIC_LICENSE_KEY</em> environment variable, the OpenTelemetry exporter will send
-the traces to New Relic. A similar setup should work with any provider that supports OTLP/HTTP
-ingest of OpenTelemetry.</p>
+<p>Add the SDK to your application and configure it to export the HTTP server spans.</p>
 <h2><a id="methods-affected" class="anchor" href="#methods-affected">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
