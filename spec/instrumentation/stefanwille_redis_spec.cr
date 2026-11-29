@@ -2171,20 +2171,24 @@ if_defined?(Redis::Strategy::SingleStatement) do
               redis.not_nil!.del("mychannel")
               res = [] of String
 
-              spawn do
-                redis.not_nil!.subscribe("mychannel") do |handler|
-                  handler.message do |_channel, message|
-                    res << message
-                    res << redis.not_nil!.ping
-                    redis.not_nil!.unsubscribe("mychannel") if res.size >= 4
+              # `ping` reads one reply, so a message queued ahead of its pong would be read in
+              # its place. Publish each message only after the previous pong has arrived.
+              redis.not_nil!.subscribe("mychannel") do |handler|
+                handler.subscribe do |_channel, _subscriptions|
+                  Redis.open(&.publish("mychannel", "11"))
+                end
+
+                handler.message do |_channel, message|
+                  res << message
+                  res << redis.not_nil!.ping
+                  if res.size >= 4
+                    redis.not_nil!.unsubscribe("mychannel")
+                  else
+                    Redis.open(&.publish("mychannel", "22"))
                   end
                 end
               end
 
-              Redis.new.publish("mychannel", "11")
-              Redis.new.publish("mychannel", "22")
-
-              sleep 10.milliseconds
               res.should eq ["11", "pong", "22", "pong"]
             end
           else
