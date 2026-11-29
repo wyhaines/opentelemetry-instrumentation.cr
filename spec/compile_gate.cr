@@ -2,16 +2,22 @@
 require "./support/instrumentation_targets"
 require "./support/rethinkdb_compile_fixture"
 require "sqlite3"
-require "../src/opentelemetry-instrumentation"
 
 {% if flag?(:otel_compile_with_sdk) %}
+  # The start_server.cr requires from the Lucky instrument's usage example.
   require "opentelemetry-sdk"
+  require "opentelemetry-instrumentation"
+  require "opentelemetry-instrumentation/src/opentelemetry/instrumentation/**"
 
-  exporter = OpenTelemetry::Exporter::Null.new
-  provider = OpenTelemetry::SDK::Trace::TracerProvider.new(
-    span_processors: [OpenTelemetry::SDK::Trace::SimpleSpanProcessor.new(exporter)])
-  OpenTelemetry.tracer_provider = provider
-{% elsif OpenTelemetry.has_constant?(:SDK) %}
+  OpenTelemetry.configure do |config|
+    config.exporter = OpenTelemetry::Exporter::Null.new
+    config.shutdown_on_exit = false
+  end
+{% else %}
+  require "../src/opentelemetry-instrumentation"
+{% end %}
+
+{% if !flag?(:otel_compile_with_sdk) && OpenTelemetry.has_constant?(:SDK) %}
   {% raise "Instrumentation must load without the SDK" %}
 {% end %}
 

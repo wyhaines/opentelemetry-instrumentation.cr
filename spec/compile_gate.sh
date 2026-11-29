@@ -18,6 +18,7 @@ stdlib_path=${stdlib_path#lib:}
 gate_dir=$(mktemp -d)
 trap 'rm -rf -- "$gate_dir"' EXIT
 mkdir "$gate_dir/runtime" "$gate_dir/sdk"
+ln -s "$PWD" "$gate_dir/runtime/opentelemetry-instrumentation"
 for shard in defined opentelemetry-api tracer db sqlite3 pool; do
   ln -s "$PWD/lib/$shard" "$gate_dir/runtime/$shard"
 done

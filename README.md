@@ -4,76 +4,83 @@
 
 # opentelemetry-instrumentation
 
-This package provides both the base functionality needed to build instrumentation for arbitrary classes/libraries, but also ready-made instrumentation for commonly used Crystal libraries.
+This shard provides tracing for Crystal's standard library and supported shards and frameworks. It also provides the base class and registry for custom instruments.
+
+The instruments use the Trace API from OpenTelemetry Specification v1.63.0 and apply Semantic Conventions v1.45.0 where applicable. The companion SDK exports over OTLP/HTTP using OTLP proto v1.11.1. The API and SDK are versioned independently. SDK 1.0.0 pairs with API `~> 1.0`.
+
+Traces are stable. Logs and metrics are unimplemented in 1.0. See [Upgrading from 0.x](UPGRADING.md).
 
 ## Installation
 
-1. Add the dependency to your `shard.yml`:
+Add the instrumentation shard and the SDK to your application's `shard.yml` and run `shards install`. The instrumentation shard itself depends on the API, so a library can use it without adding the SDK.
 
-   ```yaml
-   dependencies:
-     opentelemetry-instrumentation:
-       github: wyhaines/opentelemetry-instrumentation.cr
-   ```
-
-2. Run `shards install`
+```yaml
+dependencies:
+  opentelemetry-instrumentation:
+    github: wyhaines/opentelemetry-instrumentation.cr
+    version: ~> 1.0
+  opentelemetry-sdk:
+    github: wyhaines/opentelemetry-sdk.cr
+    version: ~> 1.0
+```
 
 ## Usage
 
+Require the libraries you want to instrument first, then require the instrumentation shard. Load the full `http/client` entry point before instrumentation when using the HTTP client hooks. Instrument registration checks for loaded targets and compatible method signatures. Use `OpenTelemetry::Instrumentation::Registry.instruments` to see which instruments loaded. If load order prevents a target from being detected, require its individual instrument after loading it. For example, after `require "db"`, load `opentelemetry-instrumentation/src/opentelemetry/instrumentation/crystal/db`.
+
 ```crystal
+require "http/client"
+require "opentelemetry-sdk"
 require "opentelemetry-instrumentation"
+
+OpenTelemetry.configure do |config|
+  config.service_name = "catalog"
+end
+
+puts OpenTelemetry::Instrumentation::Registry.instruments
+response = HTTP::Client.get("https://example.com")
+puts response.status_code
 ```
 
-Requiring the library installs instruments whose targets are loaded and have compatible versions and method signatures.
+The installed SDK shuts down at exit by default. Call `OpenTelemetry::SDK.shutdown` for explicit shutdown. The SDK suppresses instrumentation during export, so its OTLP requests create no spans or propagation headers.
 
-**Require it after everything it should instrument.** An instrument whose target isn't defined yet when it loads is skipped, and is not revisited. Some frameworks (such as [Lucky](https://luckyframework.org/)) load code in an order that defeats this. To see which instruments were installed, check `OpenTelemetry::Instrumentation::Registry.instruments`:
+## What each instrument records
 
-```crystal
-[OpenTelemetry::Instrumentation::CrystalDB,
- OpenTelemetry::Instrumentation::CrystalHttpServer,
- OpenTelemetry::Instrumentation::CrystalLog]
-```
+| Instrument | Default data |
+| --- | --- |
+| HTTP server | Method, route template when set, URL scheme, path and query, available client and server addresses and server port, protocol, user agent, response status, and error details. Request spans start from a root context with any incoming propagation headers extracted. The server also traces connections and handler calls. |
+| HTTP client | Method, absolute URL, available server and peer addresses and ports, protocol, response status, and error details. Connection and TLS negotiation can produce child spans. The request span covers synchronous streamed response handling until the call returns or raises. |
+| WebSocket | The handshake uses HTTP client semantics. Message callbacks, send, ping, pong, stream and close operations use internal spans with `crystal.websocket.*` metadata such as byte size, binary flag, close code, and error details where applicable. Payload capture is off by default. |
+| DB | The operation names the span, falling back to the database system or `DB`. SQL query text is sanitized. The instrument also records the database system, namespace and server address/port when available. Bound values and connection URIs are excluded. Query and prepare failures set Error status without a description and set `error.type` to the exception class. The application still receives the exception. DB spans omit exception events, messages and backtraces. |
+| Redis (stefanwille and jgaskins) | Command, selected database, and available endpoint information. Query text preserves the first argument, often a key, and masks subsequent arguments. All arguments to `AUTH`, `ECHO`, `EVAL`, `EVAL_RO`, `HELLO`, `MIGRATE`, and `PING` are masked. Pipelines and transactions get one CLIENT span with `db.operation.batch.size`. Failures report status and exception type. |
+| RethinkDB | Operation, `db.system.name`, database namespace, available server address and port, and exception type on failure. Query data, usernames and exception messages are excluded. |
+| Log | An event on the current recording span with severity, source, the emitted message, and exception type when present. Message text is kept as supplied. Entry metadata and fiber-local log context are off by default. |
+| Kemal, Lucky and Spider-Gazelle | Matched route templates enrich HTTP server spans. Kemal also supplies the matched WebSocket route if available. |
+| Crystal GC | A periodic root `GC Stats` span with heap, allocation, and collection statistics. |
+| gcry | With gcry ≥ 0.40.0 on Crystal ≥ 1.21 built with `-Dgc_none`, a periodic root `gcry.stats` span records pause count, total and maximum pause durations in nanoseconds, and bytes mapped from the OS. Require `gcry` early, before the instrumentation. |
 
-If an instrument is missing, require it directly once its target is loaded. For instance, for the DB instrumentation:
+HTTP capture excludes bodies and general-purpose request and response headers. The instruments redact client URL user information and the values of `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `AWSAccessKeyId`, `Signature`, `sig`, and `X-Goog-Signature`. Other query values, path segments, user agents, route templates, and HTTP exception messages and backtraces can appear in spans. Use `OpenTelemetry::Instrumentation.http_route = "/products/:id"` during dispatch to supply a template. The setter is available even when the server instrument is disabled.
 
-```crystal
-require "db"
-require "opentelemetry-instrumentation/src/opentelemetry/instrumentation/crystal/db"
-```
+SQL sanitization masks string, numeric and Boolean literals, retains `NULL`, and strips comments. It handles SQL strings, PostgreSQL escape and dollar quotes, MySQL/MariaDB backslash escapes and backtick identifiers, and SQLite's double-quoted literals. Quoted identifiers may remain. An unterminated quoted token masks the rest of the statement. The instrument sanitizes parameterized SQL as well, a deliberate deviation from the semantic conventions' recommendation to capture parameterized text as-is.
 
-The SDK shuts down at exit by default. Call `OpenTelemetry::SDK.shutdown` when the application needs to shut it down explicitly.
+## Capture and configuration switches
 
-## What Is Recorded
+- `OTEL_CRYSTAL_LOG_CAPTURE_METADATA` includes Log entry metadata and fiber-local context. These can contain application data, including SQL and arguments from crystal-db debug logging.
+- `OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES` includes text payloads, including close reasons. Binary messages use a placeholder in place of the bytes. Streamed message content is excluded.
+- `OTEL_CRYSTAL_GC_SIMPLE_STATS` selects a smaller set of Crystal GC allocation and heap counters. `OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL` sets the positive interval in seconds for Crystal GC and gcry (default 300).
+- `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS` overrides the list of known methods with a comma-separated, case-sensitive list. Entries are trimmed. An empty list uses the defaults. Methods outside the list record `_OTHER` and the original method.
+- `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*` switches are read at compile time. The suffixes are `DB`, `GC`, `GCRY`, `HTTP_CLIENT`, `HTTP_SERVER`, `HTTP_WEBSOCKET`, `LOG`, `FRAMEWORK_KEMAL`, `FRAMEWORK_LUCKY`, `FRAMEWORK_SPIDER_GAZELLE`, `JGASKINS_REDIS`, `STEFANWILLE_REDIS`, and `RETHINKDB`.
 
-Spans use the OpenTelemetry semantic conventions where they apply. The instrumentation avoids recording data values:
+The Crystal-specific Boolean switches are enabled by any value except an empty string, `0`, or `false` in any letter case. Unset switches are off. Capture and GC settings are read at runtime.
 
-- **DB** spans use the operation name, such as `SELECT`, or the database system when the operation is unknown. The instrument masks literals in `db.query.text` even for parameterized SQL as a privacy precaution that departs from the semantic conventions' recommendation. Bound values and connection URIs are excluded. Errors set the span status and `error.type`, while exception messages and backtraces stay out of the span.
-- **Redis** records the command and usually its first argument, which is typically a key. It masks all arguments of `AUTH`, `ECHO`, `EVAL`, `EVAL_RO`, `HELLO`, `MIGRATE`, and `PING`. Pipelines and transactions record one client span per batch with the operation count.
-- **HTTP** server spans use the method and matched route template when available. Frameworks can set `OpenTelemetry::Instrumentation.http_route = template` during dispatch. The setter is safe to call with the server instrument disabled. Client spans use the method. Set `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS` to a comma-separated, case-sensitive list to replace the default methods. Entries are trimmed, and a list with no entries uses the defaults.
-- **HTTP** server spans record the path, query, and user agent when available. Client spans record the absolute URL with credentials redacted. Both scrub known sensitive query parameters. HTTP body data and generic request and response headers are excluded. Client spans include synchronous streamed response handling and end when the request call returns or raises.
-- **WebSocket** upgrades produce HTTP spans. Message callbacks and send operations produce internal spans with `crystal.websocket.*` attributes. Text payloads require `OTEL_CRYSTAL_HTTP_WEBSOCKET_CAPTURE_MESSAGES`.
-- **Log** events record severity, source, message, and the exception type when present. Entry metadata and fiber-local log context require `OTEL_CRYSTAL_LOG_CAPTURE_METADATA`.
-- **Kemal** (1.9 and later) adds the matched HTTP or WebSocket route template to the HTTP server span during dispatch.
+## SDK runtime considerations
 
-This shard's switches are enabled by any value except an empty string, `0`, or `false` in any letter case. Unset switches are off. The `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_*` switches are read at compile time. The Log and WebSocket capture switches and `OTEL_CRYSTAL_GC_SIMPLE_STATS` are read at runtime.
+- Console writes synchronously and can exceed deadlines. Process STDOUT inherits Crystal's broken-pipe behavior. For production Console output, supply a caller-owned IO, such as a `File`. SDK diagnostics go to STDERR by default.
+- On Crystal 1.19 and 1.20 without execution contexts, an OTLP hostname lookup can block past the export deadline. For strict deadlines, use an IP-literal endpoint, build with `-Dpreview_mt -Dexecution_context`, or use Crystal 1.21 or later with its default runtime.
+- On Crystal 1.19 and 1.20 with `-Dpreview_mt -Dexecution_context`, an `Isolated` execution context starts at root. Capture the current context and invoke a block through `ctx.wrap { ... }` to carry it across explicitly.
+- Provider shutdown from its own sampler or processor callback waits for the invoking callback until its deadline. A Simple processor's reentrant `force_flush` from inside its own export excludes that export and returns `Timeout` immediately if other admitted ends are waiting behind it.
 
-### gcry process GC
-
-On Crystal 1.21 or later, add `gcry` (≥ 0.40.0) to your shard dependencies, build with `-Dgc_none`, and require `"gcry"` early and `"opentelemetry-instrumentation"` last.
-
-Alongside `GC Stats`, the `gcry.stats` span reports the pause count, total and maximum pause durations in nanoseconds, and bytes gcry currently has mapped from the OS. Set `OTEL_CRYSTAL_GC_SPAN_RECORDING_INTERVAL` to adjust the period in seconds (default 300).
-
-With gcry on `CRYSTAL_PATH`, run its process-GC spec:
-
-```sh
-crystal spec -Dgc_none -Dspec_gcry spec/instrumentation/gcry_spec.cr
-```
-
-## Documentation
-
-The generated docs can all be found here:
-
-[https://wyhaines.github.io/opentelemetry-instrumentation.cr/](https://wyhaines.github.io/opentelemetry-instrumentation.cr/)
+See the [generated instrumentation reference](https://wyhaines.github.io/opentelemetry-instrumentation.cr/) and the [SDK documentation](https://github.com/wyhaines/opentelemetry-sdk.cr#runtime-and-exporter-behavior).
 
 ## Development
 
@@ -82,7 +89,7 @@ shards install
 crystal spec
 ```
 
-The Redis instrumentation specs use a loopback fixture on an ephemeral port. The stefanwille upstream suite runs when `SPEC_ENABLE_REDIS` is set and flushes the Redis server on `localhost:6379`. Run that suite in an isolated environment with a throwaway server.
+The Redis instrumentation specs use a loopback fixture on an ephemeral port. The stefanwille upstream suite runs when `SPEC_ENABLE_REDIS` is set and flushes the Redis server on `localhost:6379`. Use a throwaway server in an isolated environment for that suite.
 
 ## Contributing
 

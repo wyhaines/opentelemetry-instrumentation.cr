@@ -28,10 +28,12 @@ require "../instrument"
 # - `db.namespace`: the database name, or the file for SQLite.
 # - `server.address` and `server.port`, when the URI names them.
 # - `db.operation.name`: the leading SQL keyword, such as `SELECT`, when it is unambiguous.
-# - `db.query.text`: the query with string and numeric literals replaced by `?`.
+# - `db.query.text`: the query with string, numeric and Boolean literals replaced by `?`.
+#   Parameterized text is also sanitized as a deliberate deviation from the semantic conventions.
 # - `error.type`: the exception class, when the statement fails.
 #
-# Bound parameter values are never recorded.
+# Bound parameter values are never recorded. Query and prepare failures set Error status
+# and the exception type. The span omits the exception message, backtrace and event.
 #
 # ## Configuration
 #

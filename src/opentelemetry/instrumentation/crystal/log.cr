@@ -8,15 +8,19 @@ require "../instrument"
 #
 # ### Reference: [https://crystal-lang.org/api/1.4.0/Log.html](https://crystal-lang.org/api/1.4.0/Log.html)
 #
-# This instrument will record logs generated with `Log` as events in the current span. If there
-# is no current span, the instrument is a NOP. In either case, configured logging then procedes
-# as expected.
+# Adds emitted `Log` entries as events on the current recording span. By default the event
+# contains severity, source, message and exception type. Configured logging proceeds as usual.
 #
 # ## Configuration
 #
 # - `OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_LOG`
 #
-#   If set, this will **disable** the `Log` instrumentation.
+#   A truthy compile-time value disables the `Log` instrumentation.
+#
+# - `OTEL_CRYSTAL_LOG_CAPTURE_METADATA`
+#
+#   A truthy runtime value includes entry metadata and fiber-local log context.
+#   Unset, empty, `0` and case-insensitive `false` are off for both switches.
 #
 # ## Version Restrictions
 #

@@ -18,9 +18,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crystal: ["1.19.0", latest]
+        include:
+          - crystal: "1.19.0"
+            runtime: default
+            flags: ""
+          - crystal: "1.19.0"
+            runtime: execution contexts
+            flags: "-Dpreview_mt -Dexecution_context"
+          - crystal: "1.22.3"
+            runtime: default
+            flags: ""
 
-    name: Crystal ${{ matrix.crystal }}
+    name: Crystal ${{ matrix.crystal }} (${{ matrix.runtime }})
     steps:
       - uses: actions/checkout@v7
       - name: Install SQLite and Redis
@@ -30,11 +39,15 @@ jobs:
       - name: Install dependencies
         run: shards install
       - name: Compile with and without the SDK
-        run: bash spec/compile_gate.sh
+        run: bash spec/compile_gate.sh ${{ matrix.flags }}
       - name: Run tests
         env:
           SPEC_ENABLE_REDIS: "1"
-        run: crystal spec --stats --progress --error-trace -D DEBUG
+        run: crystal spec --stats --progress --error-trace -D DEBUG ${{ matrix.flags }}
+      - name: Check documentation examples
+        env:
+          CRYSTAL_FLAGS: ${{ matrix.flags }}
+        run: bash scripts/check-readme.sh
       - name: Linting
         run: crystal tool format --check
       - name: Run Ameba
